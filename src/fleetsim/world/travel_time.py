@@ -40,6 +40,7 @@ class TravelTimeMatrix:
     seconds: np.ndarray  # shape (Z, Z, 24), float32
     level: np.ndarray  # shape (Z, Z, 24), uint8 provenance
     hourly_congestion: np.ndarray  # shape (24,), multiplier vs all-day median
+    miles: np.ndarray  # shape (Z, Z), float32 -- distance does not vary by hour
 
     def __post_init__(self) -> None:
         self._index = {int(z): i for i, z in enumerate(self.zone_ids)}
@@ -54,6 +55,11 @@ class TravelTimeMatrix:
     def lookup(self, origin: int, dest: int, hour: int) -> float:
         """Travel time in seconds. Scalar path, for readability not speed."""
         return float(self.seconds[self._index[origin], self._index[dest], hour])
+
+    def distance(self, origin: int, dest: int) -> float:
+        """Trip distance in miles. Deadhead miles is a headline KPI, and the
+        duration matrix alone cannot produce it."""
+        return float(self.miles[self._index[origin], self._index[dest]])
 
     def coverage(self) -> pd.DataFrame:
         total = self.level.size
@@ -73,13 +79,16 @@ class TravelTimeMatrix:
             seconds=self.seconds,
             level=self.level,
             hourly_congestion=self.hourly_congestion,
+            miles=self.miles,
         )
 
     @classmethod
     def load(cls, path=None) -> "TravelTimeMatrix":
         path = path or config.TRAVEL_TIME_NPZ
         z = np.load(path)
-        return cls(z["zone_ids"], z["seconds"], z["level"], z["hourly_congestion"])
+        return cls(
+            z["zone_ids"], z["seconds"], z["level"], z["hourly_congestion"], z["miles"]
+        )
 
 
 def _hourly_congestion(df: pd.DataFrame) -> np.ndarray:
@@ -157,7 +166,25 @@ def build(df_train: pd.DataFrame, verbose: bool = True) -> TravelTimeMatrix:
     # is real (same-zone trips still take time) and comes from the data.
     np.clip(seconds, config.MIN_TRIP_SECONDS, config.MAX_TRIP_SECONDS, out=seconds)
 
-    m = TravelTimeMatrix(zone_ids, seconds, level, congestion)
+    # Distance, on the same fallback logic but without the hour dimension.
+    global_miles = float(df_train["trip_miles"].median())
+    diag_miles = (
+        float(df_train.loc[same_zone, "trip_miles"].median())
+        if same_zone.any()
+        else global_miles
+    )
+    miles = np.full((Z, Z), global_miles, dtype=np.float32)
+    miles[diag, diag] = diag_miles
+    pair_mi = df_train.groupby(["PULocationID", "DOLocationID"])["trip_miles"].agg(
+        ["median", "size"]
+    )
+    pair_mi = pair_mi[pair_mi["size"] >= config.MIN_CELL_OBSERVATIONS]
+    if len(pair_mi):
+        oi = np.array([z_index[o] for o, _ in pair_mi.index])
+        di = np.array([z_index[d] for _, d in pair_mi.index])
+        miles[oi, di] = pair_mi["median"].to_numpy().astype(np.float32)
+
+    m = TravelTimeMatrix(zone_ids, seconds, level, congestion, miles)
 
     if verbose:
         print(f"zones: {Z}   cells: {seconds.size:,}   "
@@ -168,6 +195,8 @@ def build(df_train: pd.DataFrame, verbose: bool = True) -> TravelTimeMatrix:
         trough = int(np.argmin(congestion))
         print(f"\nhourly congestion: busiest {peak_hours[0]:02d}:00-{peak_hours[-1]:02d}:00 "
               f"({hi:.2f}x), quietest {trough:02d}:00 ({congestion[trough]:.2f}x)")
+        print(f"distance: median pair {np.median(miles):.2f} mi, "
+              f"same-zone {diag_miles:.2f} mi")
         diag = seconds[np.arange(Z), np.arange(Z), :]
         print(f"diagonal (same-zone trips): median "
               f"{np.median(diag) / 60:.1f} min, min {diag.min() / 60:.1f}, "

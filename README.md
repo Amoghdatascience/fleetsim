@@ -15,11 +15,11 @@ identical inputs.
 |---|---|
 | 1. Request stream | built |
 | 2. World model (travel-time matrix) | built, validated on holdout |
-| 3. Fleet state | not started |
-| 4. Event loop | not started |
-| 5. Dispatch policy | not started |
-| 6. Metrics | not started |
-| 7. Experiment harness | not started |
+| 3. Fleet state | built |
+| 4. Event loop | built |
+| 5. Dispatch policy | greedy baseline built; batched assignment next |
+| 6. Metrics | built, streaming |
+| 7. Experiment harness | fleet-size sweep only |
 
 ## Data
 
@@ -98,12 +98,57 @@ Median signed error is -0.40 min, so the centre is unbiased; the matrix captures
 uniform than reality, vehicles will free up more predictably, and the tail of
 rider wait will be understated. Unresolved — see open decisions.
 
+## v0: greedy baseline
+
+Event loop, greedy nearest-vehicle dispatch, and the KPI table, on one held-out
+day (2024-06-24, 150,187 requests). Everything from here is additive to
+something that already runs.
+
+| fleet | unserved | wait p50 | wait p90 | wait p99 | deadhead mi/trip | utilization |
+|---|---|---|---|---|---|---|
+| 1500 | 47.7% | 18.5 min | 22.3 min | 25.0 min | 0.90 | 57.2% |
+| 2000 | 33.7% | 14.5 min | 22.0 min | 24.9 min | 0.91 | 55.0% |
+| 2500 | 20.7% | 10.3 min | 21.5 min | 25.4 min | 0.93 | 52.8% |
+| 3000 | 9.9% | 8.9 min | 20.0 min | 25.2 min | 0.99 | 50.3% |
+| 3500 | 3.5% | 8.1 min | 16.5 min | 26.2 min | 1.10 | 46.3% |
+| 4000 | 1.1% | 7.7 min | 13.3 min | 24.4 min | 1.05 | 41.5% |
+| 5000 | 0.0% | 7.3 min | 11.5 min | 21.2 min | 1.01 | 33.6% |
+| 6000 | 0.0% | 7.2 min | 10.9 min | 18.0 min | 0.96 | 28.0% |
+
+![v0 greedy baseline](figures/v0_greedy_baseline.png)
+
+**Greedy is decisively worse than the real dispatcher, which is the point.**
+Observed wait on the same day was p50 3.0 min / p90 6.6 min. Greedy converges to
+p50 7.2 min / p90 10.9 min even at a fleet so large that 0% of demand goes
+unserved and utilization has collapsed to 28%. If greedy had matched the
+production dispatcher, the simulator would be wrong rather than good. That gap
+is the headroom batched assignment has to close.
+
+Three things worth knowing about these numbers:
+
+- **Deadhead is non-monotone in fleet size**, peaking at 1.10 mi/trip near the
+  saturation point (fleet 3500). Below saturation a freed vehicle always has a
+  large pending pool to pick its nearest request from, so pickups are short by
+  selection. Above it, idle vehicles are plentiful and one is always close.
+  In between is the worst of both.
+- **The wait tail is structurally capped** by the abandonment rule. A rider
+  abandons after 15 minutes *unassigned*, but keeps waiting once a vehicle is
+  dispatched, so p99 lands near 15 min plus a pickup leg. That is a modelling
+  choice, not an emergent result.
+- **Greedy starves riders in supply-poor zones** by design: it always takes the
+  nearest waiting request, so a distant rider can be passed over until they
+  abandon. Correcting that is exactly what the waiting penalty in policy 2 is
+  for, so the baseline has to show it honestly.
+
 ## Reproducing
 
 ```bash
 uv run python scripts/01_prepare_data.py    # raw parquet -> cached slice
 uv run python scripts/02_build_matrix.py    # fit on train split
 uv run python scripts/03_validate_matrix.py # test on holdout, write figure
+uv run python scripts/04_run_v0.py          # greedy, fleet-size sweep, KPI table
+uv run python scripts/05_v0_figure.py       # sweep + figure
+uv run pytest -q                            # 9 tests incl. fixed-seed golden run
 ```
 
 ## Layout
@@ -114,4 +159,9 @@ src/fleetsim/
   data/prepare.py        raw parquet -> cached slice + manifest
   world/travel_time.py   the matrix: fit, fallback hierarchy, lookup
   world/validate.py      holdout scoring against baselines
+  sim/fleet.py           layer 3: vehicle state in parallel arrays
+  sim/engine.py          layer 4: the event loop
+  sim/metrics.py         layer 6: streaming KPI aggregation
+  policy/base.py         layer 5: the interface, shaped for policy 4
+  policy/greedy.py       policy 1: the baseline
 ```

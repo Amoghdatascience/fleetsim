@@ -71,6 +71,26 @@ HOURS = 24
 # before its own median is trusted; otherwise it falls back up the hierarchy.
 MIN_CELL_OBSERVATIONS = 5
 
+# --- Simulation ------------------------------------------------------------
+
+FLEET_SIZE = 3000
+SIM_SEED = 20240603
+
+# A simulated day runs 00:00-24:00. Metrics are discarded before the warm-up
+# ends: the fleet starts in a placed-not-earned distribution, and counting from
+# t=0 measures that artefact rather than the policy.
+SIM_START_SECONDS = 0.0
+SIM_END_SECONDS = 24 * 3600.0
+WARMUP_SECONDS = 3600.0
+
+# A rider unassigned this long gives up and is counted unserved. Abandonment is
+# about waiting for an *assignment*: once a vehicle is dispatched the rider
+# waits for it, so recorded wait can exceed this.
+ABANDON_AFTER_SECONDS = 900.0
+
+# Requests arriving in the final ABANDON_AFTER_SECONDS are simulated but not
+# counted, so every counted request has time to resolve one way or the other.
+
 COLUMNS_NEEDED = [
     "hvfhs_license_num",
     "request_datetime",
