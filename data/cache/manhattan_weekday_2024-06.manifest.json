@@ -1,0 +1,129 @@
+{
+  "source": "fhvhv_tripdata_2024-06.parquet",
+  "rows": 3320853,
+  "sha256": "921cad8b20b5b375e5214b7b3779930ff74d1e19848b4799529284a9b3769ba1",
+  "borough": "Manhattan",
+  "train_days": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+  ],
+  "holdout_days": [
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30
+  ],
+  "excluded_dates": [
+    "2024-06-19"
+  ],
+  "excluded_outlier_days": [],
+  "split_counts": {
+    "train": 2486290,
+    "holdout": 834563
+  },
+  "operator_counts": {
+    "Uber": 2540886,
+    "Lyft": 779967
+  },
+  "rows_with_observed_wait": 2540880,
+  "date_range": [
+    "2024-06-03",
+    "2024-06-28"
+  ],
+  "stages": [
+    {
+      "stage": "manhattan origin+destination",
+      "rows_after": 5246595,
+      "dropped": 14876631,
+      "pct_dropped": 73.92766448083424,
+      "note": "69 zones"
+    },
+    {
+      "stage": "within target month",
+      "rows_after": 5245677,
+      "dropped": 918,
+      "pct_dropped": 0.017497062380458183,
+      "note": "drops spillover rows"
+    },
+    {
+      "stage": "weekdays only",
+      "rows_after": 3508908,
+      "dropped": 1736769,
+      "pct_dropped": 33.108576833838605,
+      "note": "Mon-Fri"
+    },
+    {
+      "stage": "named exclusions",
+      "rows_after": 3346313,
+      "dropped": 162595,
+      "pct_dropped": 4.6337778020968345,
+      "note": "Juneteenth"
+    },
+    {
+      "stage": "has trip timestamps",
+      "rows_after": 3346313,
+      "dropped": 0,
+      "pct_dropped": 0.0,
+      "note": "on_scene not required"
+    },
+    {
+      "stage": "timestamps ordered",
+      "rows_after": 3322541,
+      "dropped": 23772,
+      "pct_dropped": 0.7103937975915582,
+      "note": "request<=scene<=pickup<drop"
+    },
+    {
+      "stage": "trip duration in range",
+      "rows_after": 3322223,
+      "dropped": 318,
+      "pct_dropped": 0.009570987987808127,
+      "note": "60s-10800s"
+    },
+    {
+      "stage": "trip miles in range",
+      "rows_after": 3320853,
+      "dropped": 1370,
+      "pct_dropped": 0.041237448539727765,
+      "note": ""
+    },
+    {
+      "stage": "observed wait available",
+      "rows_after": 3320853,
+      "dropped": 0,
+      "pct_dropped": 0.0,
+      "note": "2,540,880 rows carry ground-truth wait"
+    },
+    {
+      "stage": "volume outlier days",
+      "rows_after": 3320853,
+      "dropped": 0,
+      "pct_dropped": 0.0,
+      "note": "median=172,836/day, dropped 0 day(s)"
+    }
+  ]
+}

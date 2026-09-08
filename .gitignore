@@ -1,0 +1,21 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.ipynb_checkpoints/
+
+# Virtual environments
+.venv/
+
+# Data. Large and reproducible from the TLC source, so not tracked -- but the
+# slice manifest IS tracked: it records the input hash and per-stage row counts,
+# which is the only thing that makes the hash check meaningful across machines.
+data/raw/
+data/cache/*.parquet
+data/artifacts/*.npz
+
+# Figures are regenerable, but the key ones are committed deliberately so
+# before/after is visible in git history rather than only claimed.
