@@ -17,9 +17,9 @@ identical inputs.
 | 2. World model (travel-time matrix) | built, validated on holdout |
 | 3. Fleet state | built |
 | 4. Event loop | built |
-| 5. Dispatch policy | greedy baseline built; batched assignment next |
+| 5. Dispatch policy | greedy + batched min-cost assignment; repositioning next |
 | 6. Metrics | built, streaming |
-| 7. Experiment harness | fleet-size sweep only |
+| 7. Experiment harness | built, 2-D sweep |
 
 ## Data
 
@@ -140,6 +140,66 @@ Three things worth knowing about these numbers:
   abandon. Correcting that is exactly what the waiting penalty in policy 2 is
   for, so the baseline has to show it honestly.
 
+## Policy 2: batched min-cost assignment
+
+Requests accumulate over a window of W seconds; each tick solves a bipartite
+min-cost assignment over all waiting requests and all idle vehicles, instead of
+committing each request the instant it arrives.
+
+    cost[i][j] = eta(vehicle j -> request i) - lam * elapsed_wait(i)
+
+**At W = 20-30s and lam = 0, batching beats greedy on every KPI at once:**
+
+| | greedy | batched (W=30, lam=0) | change |
+|---|---|---|---|
+| rider wait p50 | 9.46 min | 8.96 min | **-5.3%** |
+| deadhead | 0.992 mi/trip | 0.911 mi/trip | **-8.2%** |
+| unserved | 9.92% | 9.66% | **-2.6%** |
+
+Push the window further and it becomes a genuine trade rather than a free win:
+deadhead falls monotonically to 0.845 mi/trip (-14.8%) at W=300s, while wait
+rises past greedy's. **Greedy is worse on deadhead than every batched
+configuration tested.**
+
+![frontier](figures/frontier.png)
+
+### Wait is measured over all requests, not just served ones
+
+Every wait figure above counts abandoned riders at the wait they gave up on.
+Served-only wait is survivor bias: a policy that abandons more riders scores
+better because the riders it failed are missing from its own statistic. At
+fleet 3000 that gap is large enough to reverse conclusions, so the frontier is
+plotted on the all-requests metric throughout.
+
+### The two dials do different things
+
+**Window** trades wait against deadhead. Deadhead is monotone in W; wait is
+U-shaped, minimised near W = 20-30s, because a longer window finds better
+matches but makes everyone in it wait for the solve.
+
+**lam** is a fairness dial, not a wait reducer. It rescues riders greedy
+starves in supply-poor zones, and the median rider pays: at W=30, going from
+lam=0 to lam=1 cuts unserved from 9.66% to 8.17% while median wait rises from
+9.0 to 16.9 min. That exchange rate is poor here, but the curve is monotone and
+interpretable, and pinning lam at a guessed value would have hidden it.
+
+### lam is provably inert when supply is loose
+
+`cost[i][j]` varies with `lam` only by row. When idle vehicles outnumber waiting
+requests every request is matched, so a per-row constant cannot change the
+optimal assignment. This is correct -- fairness is moot when nobody is turned
+away -- but it means **any lam sweep run in an oversupplied regime silently
+produces identical results**, which is how the property was discovered. There
+is a regression test pinning it.
+
+### Solve latency does not constrain anything at this scale
+
+The worst observed solve was 86.8 ms against a 300,000 ms window, about 3,500x
+headroom; problems peak at 2,766 requests x 602 vehicles. The feasibility
+boundary is real in principle but does not bite at Manhattan-with-3000-vehicles.
+It would need roughly two orders of magnitude more demand or fleet to matter,
+which is the honest version of that result.
+
 ## Reproducing
 
 ```bash
@@ -148,7 +208,9 @@ uv run python scripts/02_build_matrix.py    # fit on train split
 uv run python scripts/03_validate_matrix.py # test on holdout, write figure
 uv run python scripts/04_run_v0.py          # greedy, fleet-size sweep, KPI table
 uv run python scripts/05_v0_figure.py       # sweep + figure
-uv run pytest -q                            # 9 tests incl. fixed-seed golden run
+uv run python scripts/06_frontier.py        # 6 windows x 6 lambdas, 37 runs
+uv run python scripts/07_frontier_figure.py # the headline frontier
+uv run pytest -q                            # 15 tests incl. fixed-seed golden run
 ```
 
 ## Layout
@@ -164,4 +226,6 @@ src/fleetsim/
   sim/metrics.py         layer 6: streaming KPI aggregation
   policy/base.py         layer 5: the interface, shaped for policy 4
   policy/greedy.py       policy 1: the baseline
+  policy/batched.py      policy 2: batched min-cost assignment
+  experiment.py          layer 7: scenarios held constant across a sweep
 ```

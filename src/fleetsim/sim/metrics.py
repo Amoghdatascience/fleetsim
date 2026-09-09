@@ -71,6 +71,14 @@ class Metrics:
     abandoned: int = 0
     wait: StreamingHistogram = field(default_factory=StreamingHistogram)
 
+    # Wait over ALL requests, with an abandoned rider contributing the wait at
+    # which they gave up. Comparing served-only wait across policies is
+    # survivor bias: a policy that abandons more riders looks better because
+    # the riders it failed are absent from its own statistic. Every frontier
+    # is plotted on this metric, not on `wait`.
+    wait_all: StreamingHistogram = field(default_factory=StreamingHistogram)
+    abandon_after_s: float = 900.0
+
     deadhead_miles: float = 0.0
     revenue_miles: float = 0.0
     deadhead_seconds: float = 0.0
@@ -87,6 +95,7 @@ class Metrics:
             return
         self.served += 1
         self.wait.add(wait_s)
+        self.wait_all.add(wait_s)
         self.deadhead_miles += deadhead_mi
         self.deadhead_seconds += deadhead_s
 
@@ -100,6 +109,7 @@ class Metrics:
         if not self.counting(request_time):
             return
         self.abandoned += 1
+        self.wait_all.add(self.abandon_after_s)
 
     def set_fleet_exposure(self, n_vehicles: int, seconds: float) -> None:
         self._vehicle_seconds = n_vehicles * seconds
@@ -117,6 +127,10 @@ class Metrics:
             "wait_p90_min": self.wait.percentile(0.90) / 60,
             "wait_p99_min": self.wait.percentile(0.99) / 60,
             "wait_max_min": self.wait.max_seen / 60,
+            "wait_all_mean_min": self.wait_all.mean / 60,
+            "wait_all_p50_min": self.wait_all.percentile(0.50) / 60,
+            "wait_all_p90_min": self.wait_all.percentile(0.90) / 60,
+            "wait_all_p99_min": self.wait_all.percentile(0.99) / 60,
             "deadhead_miles": self.deadhead_miles,
             "revenue_miles": self.revenue_miles,
             "deadhead_pct_of_miles": 100 * self.deadhead_miles / total_mi
