@@ -1,0 +1,130 @@
+"""Policy 3: batched assignment plus proactive repositioning.
+
+After each assignment solve, idle vehicles left over are redistributed by a
+min-cost flow from where they are to where demand is forecast to appear. Cost
+is travel time between zones.
+
+The forecast is injected, not built in, so the same optimiser can be run
+against a deliberately dumb forecast and against an oracle. Holding the
+forecast fixed and dumb makes any gain attributable to the flow optimisation;
+the oracle run bounds what a better forecast could possibly buy. Without both,
+a null result is ambiguous between "repositioning does not help here" and "the
+forecast is too weak to steer it".
+
+Repositioning is not free. Every move is empty mileage, so it buys rider wait
+with fuel, and `empty_mi_per_trip` is the metric that shows the bill.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+
+from fleetsim.policy.base import Assignment, TaskKind
+from fleetsim.policy.batched import BatchedAssignment
+
+
+class BatchedWithRepositioning(BatchedAssignment):
+    def __init__(
+        self,
+        forecast,
+        window_s: float = 30.0,
+        lam: float = 0.0,
+        horizon_s: float = 900.0,
+        reposition_every: int = 4,
+        max_moves: int = 150,
+        max_reposition_eta_s: float = 600.0,
+        min_idle: int = 20,
+        **kw,
+    ):
+        super().__init__(window_s=window_s, lam=lam, **kw)
+        self.forecast = forecast
+        self.horizon_s = horizon_s
+        self.reposition_every = reposition_every
+        self.max_moves = max_moves
+        self.max_reposition_eta_s = max_reposition_eta_s
+        self.min_idle = min_idle
+        self._tick = 0
+        self.moves_ordered = 0
+
+    @property
+    def name(self) -> str:
+        return (
+            f"reposition({self.forecast.name},W={self.window_s:g}s,"
+            f"lam={self.lam:g},H={self.horizon_s / 60:g}m)"
+        )
+
+    def on_tick(self, now, pending, fleet, world) -> list[Assignment]:
+        out = super().on_tick(now, pending, fleet, world)
+        self._tick += 1
+        if self._tick % self.reposition_every:
+            return out
+        # Vehicles matched to a trip this tick are no longer available to move.
+        committed = {a.vehicle for a in out}
+        return out + self._reposition(now, fleet, world, committed)
+
+    def _reposition(self, now, fleet, world, committed: set) -> list[Assignment]:
+        idle = np.array(
+            [v for v in fleet.idle_vehicles() if int(v) not in committed],
+            dtype=np.int64,
+        )
+        if idle.size < self.min_idle:
+            return []
+
+        Z = world.n_zones
+        zone_of = np.fromiter(
+            (world.idx(int(z)) for z in fleet.zone[idle]), dtype=np.int64,
+            count=idle.size,
+        )
+        supply = np.bincount(zone_of, minlength=Z).astype(np.float64)
+
+        demand = self.forecast.expected(now, self.horizon_s)
+        total = demand.sum()
+        if total <= 0:
+            return []
+        # Proportional targets, so a forecast that is biased in level (the
+        # historical mean over-predicts this day by 18%) cancels exactly. Only
+        # the shape across zones matters.
+        target = idle.size * demand / total
+        surplus = supply - target
+
+        src_zones = np.repeat(
+            np.arange(Z), np.maximum(np.floor(surplus), 0).astype(int)
+        )
+        dst_zones = np.repeat(
+            np.arange(Z), np.maximum(np.floor(-surplus), 0).astype(int)
+        )
+        if src_zones.size == 0 or dst_zones.size == 0:
+            return []
+
+        # Cap the problem: move the largest imbalances first.
+        if src_zones.size > self.max_moves:
+            src_zones = src_zones[: self.max_moves]
+        if dst_zones.size > self.max_moves:
+            dst_zones = dst_zones[: self.max_moves]
+
+        hour = int(now // 3600) % 24
+        cost = world.seconds[src_zones[:, None], dst_zones[None, :], hour]
+        rows, cols = linear_sum_assignment(cost)
+
+        # Materialise: pick a specific idle vehicle from each source zone.
+        by_zone: dict[int, list[int]] = {}
+        for v, z in zip(idle, zone_of):
+            by_zone.setdefault(int(z), []).append(int(v))
+
+        moves = []
+        for r, c in zip(rows, cols):
+            if cost[r, c] > self.max_reposition_eta_s:
+                continue
+            pool = by_zone.get(int(src_zones[r]))
+            if not pool:
+                continue
+            moves.append(
+                Assignment(
+                    pool.pop(),
+                    TaskKind.REPOSITION,
+                    target_zone=int(world.zone_ids[dst_zones[c]]),
+                )
+            )
+        self.moves_ordered += len(moves)
+        return moves

@@ -17,7 +17,7 @@ identical inputs.
 | 2. World model (travel-time matrix) | built, validated on holdout |
 | 3. Fleet state | built |
 | 4. Event loop | built |
-| 5. Dispatch policy | greedy + batched min-cost assignment; repositioning next |
+| 5. Dispatch policy | greedy + batched assignment + repositioning; charging next |
 | 6. Metrics | built, streaming |
 | 7. Experiment harness | built, 2-D sweep |
 
@@ -200,6 +200,82 @@ boundary is real in principle but does not bite at Manhattan-with-3000-vehicles.
 It would need roughly two orders of magnitude more demand or fleet to matter,
 which is the honest version of that result.
 
+### The frontier holds across fleet sizes
+
+Re-run at six fleet sizes from 2000 to 5000, batching improves deadhead at
+**every** operating point, by 2.4% to 14.9%:
+
+| fleet | greedy dh | best batched dh | change | best W |
+|---|---|---|---|---|
+| 2000 | 0.906 | 0.850 | -6.2% | 10s |
+| 2500 | 0.931 | 0.847 | -9.0% | 10s |
+| 3000 | 0.992 | 0.851 | -14.2% | 30s |
+| 3500 | 1.102 | 0.874 | -20.7% | 30s |
+| 4000 | 1.047 | 0.868 | -17.1% | 10s |
+| 5000 | 1.012 | 0.860 | -15.0% | 10s |
+
+The wait gain is regime-dependent (zero at fleet 2000 and 5000) but the
+deadhead gain is universal, and it is largest near saturation where greedy is
+worst. The optimal window also shifts with supply: scarce fleets prefer short
+windows, because batching cannot find a better match among vehicles that do not
+exist.
+
+## Policy 3: repositioning
+
+Min-cost flow from idle vehicles to forecast demand, run against a deliberately
+dumb forecast (historical mean by zone-hour) and against an oracle that reads
+the simulated day's realised demand.
+
+**It is a bad trade, and that is the result.** At fleet 5000:
+
+| | no repositioning | repositioning |
+|---|---|---|
+| rider wait p50 | 7.38 min | 7.29 min (-1.2%) |
+| *pickup* deadhead | 0.906 mi/trip | 0.896 mi/trip (-1.1%) |
+| **total empty miles** | **0.906 mi/trip** | **0.966 mi/trip (+6.6%)** |
+
+Repositioning costs roughly **5.5% more empty miles per 1% of wait removed**,
+and that exchange rate is near-constant from 5,000 moves per day up to 25,000.
+
+![repositioning](figures/policy3_repositioning.png)
+
+Three things make this a finding rather than a failed experiment:
+
+- **Pickup deadhead falls while total empty miles rise.** Reporting pickup
+  deadhead alone -- the obvious metric -- would show repositioning as a free
+  win. It is not: it buys wait with fuel.
+- **The oracle does not beat the dumb forecast.** A forecast with perfect
+  knowledge of the day performs identically, and the horizon (5 / 15 / 30 / 60
+  min) makes no difference either. So the null result is not "the forecast is
+  too weak" -- it is about the geography. This is exactly what the dumb/oracle
+  bracket exists to distinguish, and it could not have been concluded from the
+  dumb run alone.
+- **Regime matters more than tuning.** At fleet 3000 the median idle count is
+  71 vehicles across the whole fleet; vehicles are reassigned within a tick of
+  freeing up, so there is no misplaced idle capacity to correct and
+  repositioning is inert. Evaluating it there measures the regime, not the
+  policy -- the same trap as lambda in an oversupplied fleet.
+
+## The ceiling that bounds all of this
+
+**52% of pickups already have the vehicle in the requesting zone**, and the
+achieved median pickup ETA (7.7 min) sits just above the floor that zone
+quantisation imposes (6.3 min, the median same-zone travel time).
+
+For more than half of all trips the optimiser has already placed a vehicle in
+the correct zone and the world model still charges it six minutes, because that
+is the finest spatial resolution the data can express. This is the quantified
+cost of the constraint noted at the very top of `CLAUDE.md` -- no lat/lon since
+2017 -- and it bounds everything above it:
+
+- it is why batching's gains are 5-15% rather than 50%,
+- it is why repositioning has almost nothing to correct,
+- and it is why a perfect forecast changes nothing.
+
+Repositioning is the kind of policy that pays in a sprawling, low-density
+service area where the nearest vehicle may be twenty minutes away. Manhattan at
+zone resolution is the opposite case.
+
 ## Reproducing
 
 ```bash
@@ -210,7 +286,9 @@ uv run python scripts/04_run_v0.py          # greedy, fleet-size sweep, KPI tabl
 uv run python scripts/05_v0_figure.py       # sweep + figure
 uv run python scripts/06_frontier.py        # 6 windows x 6 lambdas, 37 runs
 uv run python scripts/07_frontier_figure.py # the headline frontier
-uv run pytest -q                            # 15 tests incl. fixed-seed golden run
+uv run python scripts/08_fleet_robustness.py # frontier vs fleet size, 36 runs
+uv run python scripts/09_policy3.py         # repositioning, dumb vs oracle
+uv run pytest -q                            # 20 tests incl. fixed-seed golden run
 ```
 
 ## Layout
@@ -227,5 +305,7 @@ src/fleetsim/
   policy/base.py         layer 5: the interface, shaped for policy 4
   policy/greedy.py       policy 1: the baseline
   policy/batched.py      policy 2: batched min-cost assignment
+  policy/repositioning.py policy 3: min-cost flow toward forecast demand
+  world/forecast.py      dumb historical mean, and the oracle bound
   experiment.py          layer 7: scenarios held constant across a sweep
 ```

@@ -21,6 +21,7 @@ class Status(IntEnum):
     IDLE = 0
     EN_ROUTE = 1  # dispatched, driving empty to the rider (deadhead)
     ON_TRIP = 2  # rider on board
+    REPOSITIONING = 3  # driving empty to where demand is expected
 
 
 class FleetState:
@@ -69,6 +70,16 @@ class FleetState:
     def begin_trip(self, vehicle: int, dest_zone: int, arrives_at: float) -> None:
         self.status[vehicle] = Status.ON_TRIP
         self.zone[vehicle] = dest_zone
+        self.free_at[vehicle] = arrives_at
+
+    def begin_reposition(self, vehicle: int, target_zone: int,
+                         arrives_at: float) -> None:
+        """A repositioning vehicle is not interruptible in this model: it
+        completes the move even if a request appears next to it en route. That
+        makes repositioning look slightly worse than it could, which is the
+        safe direction for a policy being argued for."""
+        self.status[vehicle] = Status.REPOSITIONING
+        self.zone[vehicle] = target_zone
         self.free_at[vehicle] = arrives_at
 
     def release(self, vehicle: int, now: float) -> None:

@@ -28,6 +28,7 @@ EV_PICKUP = 1
 EV_DROPOFF = 2
 EV_ABANDON = 3
 EV_TICK = 4
+EV_REPOSITION_ARRIVAL = 5
 
 
 class Simulator:
@@ -63,8 +64,23 @@ class Simulator:
 
     def _apply(self, assignments: list[Assignment]) -> None:
         for asg in assignments:
+            if asg.kind is TaskKind.REPOSITION:
+                v = asg.vehicle
+                if self.fleet.status[v] != Status.IDLE:
+                    continue
+                from_zone = int(self.fleet.zone[v])
+                if from_zone == asg.target_zone:
+                    continue
+                hour = int(self.now // 3600) % 24
+                secs = self.world.lookup(from_zone, asg.target_zone, hour)
+                self.metrics.record_reposition(
+                    self.now, self.world.distance(from_zone, asg.target_zone), secs
+                )
+                self.fleet.begin_reposition(v, asg.target_zone, self.now + secs)
+                self._push(self.now + secs, EV_REPOSITION_ARRIVAL, v)
+                continue
             if asg.kind is not TaskKind.TRIP:
-                raise NotImplementedError(f"task {asg.kind!r} not in v0")
+                raise NotImplementedError(f"task {asg.kind!r} not supported")
             req = self.pending.get(asg.request_id)
             if req is None:
                 continue  # already served or abandoned
@@ -138,6 +154,14 @@ class Simulator:
                     self.world.distance(req.origin, req.dest),
                     self.world.lookup(req.origin, req.dest, hour),
                 )
+                self.fleet.release(a, t)
+                self._apply(
+                    self.policy.on_vehicle_idle(
+                        t, a, self.pending, self.fleet, self.world
+                    )
+                )
+
+            elif kind == EV_REPOSITION_ARRIVAL:
                 self.fleet.release(a, t)
                 self._apply(
                     self.policy.on_vehicle_idle(

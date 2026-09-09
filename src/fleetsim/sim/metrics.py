@@ -83,6 +83,11 @@ class Metrics:
     revenue_miles: float = 0.0
     deadhead_seconds: float = 0.0
     revenue_seconds: float = 0.0
+    # Repositioning miles are empty miles too. Reporting only pickup deadhead
+    # would make repositioning look free; it is not, it buys wait with fuel.
+    reposition_miles: float = 0.0
+    reposition_seconds: float = 0.0
+    repositions: int = 0
 
     _vehicle_seconds: float = 0.0
 
@@ -111,12 +116,20 @@ class Metrics:
         self.abandoned += 1
         self.wait_all.add(self.abandon_after_s)
 
+    def record_reposition(self, now: float, miles: float, seconds: float) -> None:
+        if not self.counting(now):
+            return
+        self.repositions += 1
+        self.reposition_miles += miles
+        self.reposition_seconds += seconds
+
     def set_fleet_exposure(self, n_vehicles: int, seconds: float) -> None:
         self._vehicle_seconds = n_vehicles * seconds
 
     def summary(self) -> dict:
         requests = self.served + self.abandoned
-        total_mi = self.deadhead_miles + self.revenue_miles
+        empty_mi = self.deadhead_miles + self.reposition_miles
+        total_mi = empty_mi + self.revenue_miles
         return {
             "requests": requests,
             "served": self.served,
@@ -136,6 +149,11 @@ class Metrics:
             "deadhead_pct_of_miles": 100 * self.deadhead_miles / total_mi
             if total_mi
             else 0.0,
+            "reposition_miles": self.reposition_miles,
+            "repositions": self.repositions,
+            "empty_miles": empty_mi,
+            "empty_pct_of_miles": 100 * empty_mi / total_mi if total_mi else 0.0,
+            "empty_mi_per_trip": empty_mi / self.served if self.served else 0.0,
             "deadhead_mi_per_trip": self.deadhead_miles / self.served
             if self.served
             else 0.0,
