@@ -1,0 +1,40 @@
+policy   batched (fleet 5000, 150,187 requests)
+runtime  5.00s over 603,617 events
+         8.3 us/event
+
+         22035288 function calls (22035286 primitive calls) in 4.999 seconds
+
+   Ordered by: cumulative time
+   List reduced from 91 to 28 due to restriction <28>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000    4.999    4.999 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/experiment.py:55(run)
+        1    0.364    0.364    4.999    4.999 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/sim/engine.py:103(run)
+     2881    1.199    0.000    3.608    0.001 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/policy/batched.py:72(on_tick)
+     8643    0.265    0.000    1.451    0.000 {built-in method numpy.fromiter}
+  7523175    0.764    0.000    1.162    0.000 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/policy/batched.py:86(<genexpr>)
+     2881    0.922    0.000    0.922    0.000 {built-in method scipy.optimize._lsap.linear_sum_assignment}
+  7674373    0.406    0.000    0.406    0.000 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/world/travel_time.py:52(idx)
+   603617    0.302    0.000    0.302    0.000 {built-in method _heapq.heappop}
+   303249    0.190    0.000    0.296    0.000 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/sim/engine.py:65(_apply)
+   150181    0.050    0.000    0.177    0.000 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/sim/metrics.py:97(record_pickup)
+   603617    0.074    0.000    0.137    0.000 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/sim/engine.py:60(_push)
+   291574    0.089    0.000    0.119    0.000 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/sim/metrics.py:32(add)
+   450543    0.056    0.000    0.056    0.000 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/world/travel_time.py:55(lookup)
+   603617    0.042    0.000    0.042    0.000 {built-in method _heapq.heappush}
+   300362    0.036    0.000    0.036    0.000 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/world/travel_time.py:59(distance)
+   150181    0.021    0.000    0.029    0.000 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/sim/metrics.py:107(record_dropoff)
+   300368    0.022    0.000    0.022    0.000 {method 'pop' of 'dict' objects}
+   603617    0.022    0.000    0.022    0.000 {built-in method builtins.next}
+   150181    0.021    0.000    0.021    0.000 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/sim/fleet.py:63(dispatch)
+   150181    0.019    0.000    0.019    0.000 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/sim/fleet.py:70(begin_trip)
+   156960    0.011    0.000    0.019    0.000 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/policy/batched.py:90(<genexpr>)
+   150181    0.019    0.000    0.019    0.000 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/sim/fleet.py:85(release)
+     2881    0.007    0.000    0.019    0.000 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/sim/fleet.py:57(idle_vehicles)
+   291574    0.018    0.000    0.018    0.000 {built-in method builtins.min}
+   300368    0.017    0.000    0.017    0.000 /Users/andrewshin/Desktop/Fleet Orchestration/src/fleetsim/sim/metrics.py:94(counting)
+   303099    0.013    0.000    0.013    0.000 {built-in method builtins.len}
+     2881    0.002    0.000    0.012    0.000 /Users/andrewshin/Desktop/Fleet Orchestration/.venv/lib/python3.12/site-packages/numpy/_core/numeric.py:675(flatnonzero)
+   150184    0.008    0.000    0.008    0.000 {method 'get' of 'dict' objects}
+
+

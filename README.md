@@ -276,6 +276,74 @@ Repositioning is the kind of policy that pays in a sprawling, low-density
 service area where the nearest vehicle may be twenty minutes away. Manhattan at
 zone resolution is the opposite case.
 
+## Performance
+
+Profiled after policy 2, as the spec requires. Raw `cProfile` output for both
+policies before and after is committed under `profiles/`.
+
+### Time: 281 million dictionary lookups
+
+The profile contradicted the spec's own prediction. `CLAUDE.md` expected the
+hot paths to be "the assignment solve and per-event object overhead", and
+explicitly ruled out nearest-vehicle search. In fact:
+
+| | before | after | |
+|---|---|---|---|
+| greedy, one day, fleet 5000 | 37.27 s | **2.81 s** | **13.3x** |
+| batched, one day, fleet 5000 | 5.00 s | **3.46 s** | 1.4x |
+| function calls (greedy) | 290.7 M | 9.1 M | 32x |
+
+95% of greedy's runtime was in `_nearest_idle`, and 38% of the *total* was a
+single method: `TravelTimeMatrix.idx`, called **281,427,131 times**. Vehicle
+zones were stored as TLC zone IDs, so every candidate lookup translated an ID
+to a matrix index inside a Python list comprehension -- 150,187 requests times
+~1,900 idle vehicles each.
+
+The fix was representational, not algorithmic: **store matrix indices, not zone
+IDs**, everywhere in the hot path. Requests and vehicle state now carry indices
+and the translation happens once at load. The nearest-vehicle search became a
+single vectorised NumPy expression with no Python-level call per vehicle.
+
+The spec was right that there is no spatial index to build. It was wrong that
+nearest-vehicle selection therefore would not be hot -- the cost was never the
+search, it was the marshalling around it. The same was true of the solver:
+`linear_sum_assignment` was 18% of batched runtime before the fix and 26%
+after, which is the healthy state.
+
+### Memory: the accumulation was in the input, not the output
+
+Metrics were already streaming, so the obvious culprit was absent. The real one
+was the engine pre-loading two heap entries per request at t=0 -- an arrival
+and an abandonment -- about 260 bytes each, strictly linear in run length. A
+30-day run would have paid ~1.2 GB before processing a single event.
+
+Requests are already sorted, so they are now merged with the heap by a pointer,
+and a request's abandonment is scheduled only when it actually arrives. Heap
+size became O(in-flight) instead of O(total).
+
+| run length | before | after | reduction |
+|---|---|---|---|
+| 1 day | 44.0 MB | 5.5 MB | 8.0x |
+| 2 days | 88.6 MB | 6.3 MB | 14.1x |
+| 4 days | 188.6 MB | 7.1 MB | 26.6x |
+| 8 days | 368.9 MB | 8.8 MB | **42.1x** |
+
+The reduction grows with run length, which is the signature of removing an O(n)
+term rather than a constant factor. Event heap high-water mark fell from
+2,834,129 entries to 29,038 (98x) at 8 days.
+
+![performance](figures/performance.png)
+
+Fleet size barely moves memory at all -- 2,000 to 10,000 vehicles costs about
+8 MB -- because vehicle state was already parallel NumPy arrays rather than an
+object per car. That decision, taken at v0, is why the memory chart has only
+one interesting axis.
+
+**All 20 tests, including the fixed-seed golden run at +/-0.02 tolerance, passed
+unchanged across both refactors.** That is what the golden run is for: it makes
+a pure performance change provably behaviour-preserving instead of merely
+claimed to be.
+
 ## Reproducing
 
 ```bash
@@ -288,6 +356,9 @@ uv run python scripts/06_frontier.py        # 6 windows x 6 lambdas, 37 runs
 uv run python scripts/07_frontier_figure.py # the headline frontier
 uv run python scripts/08_fleet_robustness.py # frontier vs fleet size, 36 runs
 uv run python scripts/09_policy3.py         # repositioning, dumb vs oracle
+uv run python scripts/10_profile.py --policy greedy --tag after
+uv run python scripts/11_memory.py --tag after   # peak RSS vs fleet x days
+uv run python scripts/12_perf_figure.py     # before/after chart
 uv run pytest -q                            # 20 tests incl. fixed-seed golden run
 ```
 

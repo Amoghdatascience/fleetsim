@@ -56,6 +56,15 @@ class TravelTimeMatrix:
         """Travel time in seconds. Scalar path, for readability not speed."""
         return float(self.seconds[self._index[origin], self._index[dest], hour])
 
+    def travel_s(self, oi: int, di: int, hour: int) -> float:
+        """Travel time by matrix index. The simulator uses this everywhere:
+        translating zone IDs to indices per lookup cost 281M dict calls and 38%
+        of runtime before indices became the native representation."""
+        return float(self.seconds[oi, di, hour])
+
+    def dist_mi(self, oi: int, di: int) -> float:
+        return float(self.miles[oi, di])
+
     def distance(self, origin: int, dest: int) -> float:
         """Trip distance in miles. Deadhead miles is a headline KPI, and the
         duration matrix alone cannot produce it."""

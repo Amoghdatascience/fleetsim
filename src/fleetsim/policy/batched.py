@@ -82,12 +82,9 @@ class BatchedAssignment:
             reqs = reqs[: self.max_requests_per_solve]
 
         hour = int(now // 3600) % 24
-        vi = np.fromiter(
-            (world.idx(int(z)) for z in fleet.zone[idle]), dtype=np.int64,
-            count=idle.size,
-        )
+        vi = fleet.zone[idle]
         oi = np.fromiter(
-            (world.idx(r.origin) for r in reqs), dtype=np.int64, count=len(reqs)
+            (r.origin for r in reqs), dtype=np.int64, count=len(reqs)
         )
 
         # (n_requests, n_vehicles)

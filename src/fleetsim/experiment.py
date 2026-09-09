@@ -38,7 +38,7 @@ class Scenario:
         world = TravelTimeMatrix.load()
         if day is None:
             day = sorted(df.loc[df["split"] == "holdout", "date"].unique())[0]
-        requests = requests_from_frame(df, day)
+        requests = requests_from_frame(df, day, world)
         end = config.SIM_END_SECONDS if hours is None else hours * 3600.0
         if hours is not None:
             requests = [r for r in requests if r.request_time < end]

@@ -30,8 +30,9 @@ class FleetState:
     def __init__(self, n: int, zone_ids: np.ndarray, initial_zones: np.ndarray):
         self.n = n
         self._zone_ids = zone_ids
-        # zone is the vehicle's current zone when idle, or its destination zone
-        # while moving -- there is no meaningful position mid-leg.
+        # zone is a *matrix index*, not a zone ID: the vehicle's current zone
+        # when idle, or its destination while moving. There is no meaningful
+        # position mid-leg. Storing indices keeps the hot loop out of Python.
         self.zone = initial_zones.astype(np.int32)
         self.status = np.zeros(n, dtype=np.uint8)
         self.free_at = np.zeros(n, dtype=np.float64)
@@ -51,8 +52,7 @@ class FleetState:
         rng = np.random.default_rng(seed)
         p = pickup_counts.astype(np.float64)
         p = p / p.sum()
-        idx = rng.choice(len(zone_ids), size=n, p=p)
-        return cls(n, zone_ids, zone_ids[idx])
+        return cls(n, zone_ids, rng.choice(len(zone_ids), size=n, p=p))
 
     def idle_vehicles(self) -> np.ndarray:
         return np.flatnonzero(self.status == Status.IDLE)

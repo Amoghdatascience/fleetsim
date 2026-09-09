@@ -26,9 +26,10 @@ class GreedyNearest:
         idle = fleet.idle_vehicles()
         if idle.size == 0:
             return None
-        # One vectorised lookup for every idle vehicle at once.
-        oi = np.array([world.idx(z) for z in fleet.zone[idle]])
-        etas = world.seconds[oi, world.idx(origin), hour]
+        # One vectorised lookup for every idle vehicle at once. fleet.zone
+        # already holds matrix indices, so this is pure NumPy -- no per-vehicle
+        # Python call, which is what made this the hot path.
+        etas = world.seconds[fleet.zone[idle], origin, hour]
         k = int(np.argmin(etas))
         return int(idle[k]), float(etas[k])
 
@@ -58,9 +59,7 @@ class GreedyNearest:
             (r.origin for r in pending.values()), dtype=np.int64, count=len(pending)
         )
         hour = int(now // 3600) % 24
-        vi = world.idx(int(fleet.zone[vehicle]))
-        oi = np.array([world.idx(o) for o in origins])
-        etas = world.seconds[vi, oi, hour]
+        etas = world.seconds[int(fleet.zone[vehicle]), origins, hour]
         best = int(ids[int(np.argmin(etas))])
         return [Assignment(vehicle, TaskKind.TRIP, request_id=best)]
 

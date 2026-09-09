@@ -30,7 +30,7 @@ def world():
 def day_requests():
     df = load_slice()
     day = sorted(df.loc[df["split"] == "holdout", "date"].unique())[0]
-    return [r for r in requests_from_frame(df, day) if r.request_time < GOLDEN_END]
+    return [r for r in requests_from_frame(df, day, TravelTimeMatrix.load()) if r.request_time < GOLDEN_END]
 
 
 @pytest.fixture(scope="module")

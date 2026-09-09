@@ -72,10 +72,7 @@ class BatchedWithRepositioning(BatchedAssignment):
             return []
 
         Z = world.n_zones
-        zone_of = np.fromiter(
-            (world.idx(int(z)) for z in fleet.zone[idle]), dtype=np.int64,
-            count=idle.size,
-        )
+        zone_of = fleet.zone[idle]
         supply = np.bincount(zone_of, minlength=Z).astype(np.float64)
 
         demand = self.forecast.expected(now, self.horizon_s)
@@ -123,7 +120,7 @@ class BatchedWithRepositioning(BatchedAssignment):
                 Assignment(
                     pool.pop(),
                     TaskKind.REPOSITION,
-                    target_zone=int(world.zone_ids[dst_zones[c]]),
+                    target_zone=int(dst_zones[c]),
                 )
             )
         self.moves_ordered += len(moves)

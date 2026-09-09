@@ -72,14 +72,14 @@ def historical_mean(df_train: pd.DataFrame, zone_ids: np.ndarray) -> BinnedForec
 
 
 def oracle(requests, zone_ids: np.ndarray) -> BinnedForecast:
-    """Actual realised demand of the simulated day. An upper bound, not a policy."""
-    z_index = {int(z): i for i, z in enumerate(zone_ids)}
+    """Actual realised demand of the simulated day. An upper bound, not a policy.
+
+    Request origins are already matrix indices, matching `zone_ids` order.
+    """
     counts = _empty(len(zone_ids))
     n_bins = counts.shape[1]
     for r in requests:
-        i = z_index.get(int(r.origin))
-        if i is None:
-            continue
+        i = int(r.origin)
         b = int(r.request_time // BIN_SECONDS)
         if 0 <= b < n_bins:
             counts[i, b] += 1.0
