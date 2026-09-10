@@ -19,3 +19,8 @@ data/artifacts/*.npz
 
 # Figures are regenerable, but the key ones are committed deliberately so
 # before/after is visible in git history rather than only claimed.
+
+# Go build output and the matrix it reads. Both regenerate from committed
+# inputs: `go build -o dispatchd .` and scripts/17_export_matrix.py.
+dispatchd/dispatchd
+dispatchd/travel_time.bin

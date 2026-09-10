@@ -308,8 +308,8 @@ numbers in this README.
 
 | | tests | time | input | needs raw data |
 |---|---|---|---|---|
-| **fast** (default) | 22 | 8 s | committed fixture, 20k requests | no |
-| **slow** (`--slow`) | 30 | 65 s | full simulated days | yes |
+| **fast** (default) | 27 | 9 s | committed fixture, 20k requests | no |
+| **slow** (`--slow`) | 35 | 66 s | full simulated days | yes |
 
 The fast tier runs against a **committed 348 KB fixture** -- 20,000 requests over
 the morning peak, stored as two `.npz` files -- so it needs no raw data and runs
@@ -341,9 +341,77 @@ at 08:00.
 Identical configurations are memoised across tests; `JointCharging` at fleet
 5000 was being re-simulated five separate times.
 
+## The Go dispatch service
+
+Python owns the offline simulator and the analysis. Go owns the online
+dispatcher: [`dispatchd`](dispatchd) serves the same batched min-cost assignment
+over HTTP, and the simulator can be driven by it instead of by scipy. That is
+the real production split, and it makes a claim testable that is usually only
+assumed -- that the deployed policy and the one every published number came from
+are actually the same policy.
+
+`CLAUDE.md` rules out a Go rewrite, and it is right to. This is not one: nothing
+is reimplemented for speed. The service exists because a dispatcher is a
+long-running online component with a different lifecycle from a batch
+simulation, and giving it a real boundary is what makes parity checkable.
+
+### Parity: the objective, not the dispatches
+
+Thirty real solve inputs were captured from a simulation and replayed through
+both implementations.
+
+| | result |
+|---|---|
+| total cost, Go vs scipy | **identical on 30/30 solves**, max delta `0` |
+| individual pairings differing | **20.2%** (409 of 2,023) |
+| simulator KPIs, end to end | p50 wait 0.00%, deadhead -0.51%, unserved -3.89% |
+
+Both solvers are provably optimal and agree on the objective to the last bit,
+while disagreeing on a fifth of individual dispatches. That is not a bug: zone
+quantisation makes costs tie constantly, many assignments are exactly tied, and
+the two implementations break those ties differently.
+
+**This is the useful result.** A parity test asserting identical assignments
+would fail forever for no real reason. One asserting only equal total cost would
+pass while the two paths dispatched different vehicles all day. Both properties
+are pinned, with divergence bounded rather than forbidden, and the end-to-end
+KPI drift measured so it is known to be small enough not to move any conclusion.
+
+### Latency, including the part that is not the algorithm
+
+| | per solve |
+|---|---|
+| scipy, in-process | 0.18 ms |
+| Go solver alone | 0.46 ms |
+| Go round trip | 0.81 ms |
+| JSON + HTTP overhead | 0.35 ms (43% of round trip) |
+
+**The Go solver is 2.6x slower than scipy's**, on problems up to 447 requests x
+2,431 vehicles. scipy's `linear_sum_assignment` is a heavily optimised C
+implementation with column-reduction preprocessing; `dispatchd` runs a
+straightforward Jonker-Volgenant port. This is direct evidence for the spec's
+own position: rewriting a hot numerical kernel in Go does not make it faster,
+and the case for Go here is architectural, not performance.
+
+The transport costs more than the solve is saved by anything. gRPC would cut
+most of that 0.35 ms and is what a production dispatcher would use; JSON was
+chosen because protoc and generated stubs on both sides are machinery rather
+than substance here. The cost is measured and reported rather than hidden.
+
+Even so, the whole round trip is 0.81 ms against a 30-second batching window --
+the latency budget has about four orders of magnitude of headroom at this scale.
+
+```bash
+cd dispatchd && go test ./... && go build -o dispatchd .
+uv run python scripts/17_export_matrix.py     # writes travel_time.bin
+./dispatchd/dispatchd --addr 127.0.0.1:8081 & # then:
+uv run python scripts/16_parity.py
+```
+
 ## Continuous integration
 
-Every push runs the fast tier and a regression benchmark
+Every push builds and tests the Go service, then runs the fast tier and a
+regression benchmark
 ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Both run on the
 committed fixture, so CI never touches the 462 MB TLC parquet.
 
@@ -477,5 +545,11 @@ src/fleetsim/
   world/forecast.py      dumb historical mean, and the oracle bound
   world/charging.py      charger siting by greedy k-median
   policy/charging.py     policy 4: naive threshold, and the joint solve
+  policy/remote.py       policy 2, decided by the Go service over RPC
+  fixture.py             the committed CI input
+dispatchd/               the online dispatcher (Go)
+  assign.go              Jonker-Volgenant, tested against brute force
+  matrix.go              the shared travel-time binary format
+  main.go                HTTP service
   experiment.py          layer 7: scenarios held constant across a sweep
 ```

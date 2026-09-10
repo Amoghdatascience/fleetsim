@@ -24,6 +24,27 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --all-extras --dev
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      # The online dispatcher. Its own tests check the assignment solver against
+      # brute force on random matrices, including the ties that zone-quantised
+      # costs produce constantly.
+      - name: Go vet and test
+        working-directory: dispatchd
+        run: |
+          go vet ./...
+          go test ./...
+
+      # Built before pytest so the parity tests run rather than skip. They start
+      # the service, replay real solves through both implementations, and check
+      # that the two agree on the objective while bounding how far individual
+      # dispatches may diverge.
+      - name: Build dispatchd
+        working-directory: dispatchd
+        run: go build -o dispatchd .
+
       # Fast tier only. It runs against the committed 348 KB fixture rather than
       # the 462 MB TLC parquet, which is not in the repository. The full-day
       # tests behind the README numbers are marked slow and skip automatically
