@@ -43,10 +43,6 @@ def pytest_addoption(parser):
                      help="also run the full-day tests behind the headline numbers")
 
 
-def pytest_configure(config):
-    config.addinivalue_line("markers", "slow: full simulated day; needs --slow")
-
-
 def pytest_collection_modifyitems(config, items):
     if config.getoption("--slow"):
         return
@@ -54,6 +50,13 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if "slow" in item.keywords:
             item.add_marker(skip)
+
+
+@pytest.fixture(scope="session")
+def depleted_soc():
+    """A fleet already needing charge. Over three hours a normally-charged fleet
+    barely depletes -- the naive threshold fired exactly once, testing nothing."""
+    return DEPLETED_SOC
 
 
 @pytest.fixture(scope="session")

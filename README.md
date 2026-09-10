@@ -301,6 +301,41 @@ Repositioning is the kind of policy that pays in a sprawling, low-density
 service area where the nearest vehicle may be twenty minutes away. Manhattan at
 zone resolution is the opposite case.
 
+## Tests
+
+Two tiers, because the suite has to gate every commit and also has to defend the
+numbers in this README.
+
+| | tests | time | scenario |
+|---|---|---|---|
+| **fast** (default) | 22 | 11 s | 3-hour window over the morning peak |
+| **slow** (`--slow`) | 30 | 63 s | full simulated days |
+
+The fast tier guards *structure* -- the invariants that break silently. Three of
+them exist because a cost term turned out to be provably inert:
+
+- **lambda is a no-op when idle vehicles outnumber requests.** It varies only by
+  row, and a per-row constant cannot change an assignment where every row is
+  matched. Found by sweeping midnight-to-6am and getting byte-identical rows.
+- **charging urgency is a no-op without an explicit idle alternative.**
+  `linear_sum_assignment` matches `min(rows, cols)`, so every charger filled
+  every tick regardless of cost.
+- **repositioning is a no-op when nothing is reachable.** A 600 s cap sits below
+  the median inter-zone time at peak, so the policy had nowhere to go.
+
+The slow tier holds the headline claims, several of which only develop over a
+full day: batteries deplete and idle capacity accumulates on that timescale, and
+a three-hour run seeded from a depleted fleet charges everything at once, which
+reverses the naive-vs-joint ordering.
+
+**The window start is load-bearing.** Truncating from midnight lands in the
+demand trough where supply is loose -- exactly where lambda and charging urgency
+are inert. A short scenario taken from there tests neither. The fast tier starts
+at 08:00.
+
+Identical configurations are memoised across tests; `JointCharging` at fleet
+5000 was being re-simulated five separate times.
+
 ## Performance
 
 Profiled after policy 2, as the spec requires. Raw `cProfile` output for both
@@ -385,7 +420,8 @@ uv run python scripts/13_policy4.py         # charging, naive vs joint solve
 uv run python scripts/10_profile.py --policy greedy --tag after
 uv run python scripts/11_memory.py --tag after   # peak RSS vs fleet x days
 uv run python scripts/12_perf_figure.py     # before/after chart
-uv run pytest -q                            # 27 tests incl. fixed-seed golden run
+uv run pytest -q                            # fast tier, 22 tests, ~11s
+uv run pytest -q --slow                     # all 30, ~63s
 ```
 
 ## Layout

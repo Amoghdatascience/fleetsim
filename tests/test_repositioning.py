@@ -13,8 +13,14 @@ TIGHT_FLEET = 3000  # ~20% unserved at peak: nothing is idle to redistribute
 
 
 def test_repositioning_moves_vehicles_and_they_cost_empty_miles(peak, sim, forecasts):
-    """Structural. Every reposition is an empty mile, so the bill must appear.
-    Reporting pickup deadhead alone would show it as free."""
+    """Structural, and a guard on the reachability cap.
+
+    Every reposition is an empty mile, so the bill must appear -- reporting
+    pickup deadhead alone would show it as free. The `repositions > 0` assertion
+    is the one that matters: with the cap at 600 s this was zero across every
+    fleet size, because at midday only 5.5% of zone pairs are reachable within
+    ten minutes. The policy was not declining to move, it had nowhere to go.
+    """
     base, _ = sim(peak, BatchedAssignment(30, 0.0), IDLE_FLEET)
     repo, _ = sim(peak, BatchedWithRepositioning(forecasts, 30, 0.0), IDLE_FLEET)
     assert repo["repositions"] > 0
@@ -33,9 +39,8 @@ def test_repositioning_is_inert_without_idle_vehicles(peak, sim, forecasts):
     base, _ = sim(peak, BatchedAssignment(30, 0.0), TIGHT_FLEET)
     repo, _ = sim(peak, BatchedWithRepositioning(forecasts, 30, 0.0), TIGHT_FLEET)
     assert base["unserved_pct"] > 5.0, "regime is not tight; test is void"
-    assert repo["wait_all_p50_min"] == pytest.approx(
-        base["wait_all_p50_min"], abs=0.05
-    )
+    assert repo["repositions"] == 0
+    assert repo["wait_all_p50_min"] == base["wait_all_p50_min"]
 
 
 def test_historical_forecast_level_bias_is_cancelled(peak, sim, forecasts):
