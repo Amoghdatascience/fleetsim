@@ -18,6 +18,7 @@ from heapq import heappop, heappush
 
 import numpy as np
 
+from fleetsim import config
 from fleetsim.policy.base import Assignment, Request, TaskKind
 from fleetsim.sim.fleet import FleetState, Status
 from fleetsim.sim.metrics import Metrics
@@ -29,6 +30,8 @@ EV_DROPOFF = 2
 EV_ABANDON = 3
 EV_TICK = 4
 EV_REPOSITION_ARRIVAL = 5
+EV_CHARGE_ARRIVAL = 6
+EV_CHARGE_COMPLETE = 7
 
 
 class Simulator:
@@ -40,7 +43,9 @@ class Simulator:
         policy,
         metrics: Metrics,
         abandon_after_s: float,
+        charging=None,
     ):
+        self.charging = charging
         self.requests = requests
         self.fleet = fleet
         self.world = world
@@ -50,6 +55,8 @@ class Simulator:
 
         self.pending: dict[int, Request] = {}
         self._leg: dict[int, tuple[float, float]] = {}  # vehicle -> deadhead (mi, s)
+        self._charge_site: dict[int, int] = {}
+        self._charge_leg: dict[int, tuple[float, float]] = {}
         self._heap: list[tuple] = []
         self._seq = itertools.count()
         self.now = 0.0
@@ -67,6 +74,25 @@ class Simulator:
 
     def _apply(self, assignments: list[Assignment]) -> None:
         for asg in assignments:
+            if asg.kind is TaskKind.CHARGE:
+                v = asg.vehicle
+                if self.fleet.status[v] != Status.IDLE or self.charging is None:
+                    continue
+                site = self.charging.site_of_zone(asg.target_zone)
+                if site < 0 or self.charging.occupied[site] >= self.charging.capacity[site]:
+                    continue
+                from_zone = int(self.fleet.zone[v])
+                hour = int(self.now // 3600) % 24
+                secs = self.world.travel_s(from_zone, asg.target_zone, hour)
+                miles = self.world.dist_mi(from_zone, asg.target_zone)
+                self.charging.occupy(site)
+                self.fleet.consume(v, miles)
+                self.fleet.begin_charge(v, asg.target_zone, self.now + secs)
+                self._charge_site[v] = site
+                self._charge_leg[v] = (miles, secs)
+                self._push(self.now + secs, EV_CHARGE_ARRIVAL, v, site)
+                continue
+
             if asg.kind is TaskKind.REPOSITION:
                 v = asg.vehicle
                 if self.fleet.status[v] != Status.IDLE:
@@ -79,6 +105,7 @@ class Simulator:
                 self.metrics.record_reposition(
                     self.now, self.world.dist_mi(from_zone, asg.target_zone), secs
                 )
+                self.fleet.consume(v, self.world.dist_mi(from_zone, asg.target_zone))
                 self.fleet.begin_reposition(v, asg.target_zone, self.now + secs)
                 self._push(self.now + secs, EV_REPOSITION_ARRIVAL, v)
                 continue
@@ -95,6 +122,13 @@ class Simulator:
             hour = int(self.now // 3600) % 24
             deadhead_s = self.world.travel_s(from_zone, req.origin, hour)
             deadhead_mi = self.world.dist_mi(from_zone, req.origin)
+
+            # A vehicle is only committed to a trip it can actually complete.
+            # The policy pre-filters on a flat reserve; this is the exact check.
+            if self.charging is not None:
+                needed = deadhead_mi + self.world.dist_mi(req.origin, req.dest)
+                if self.fleet.range_mi[v] < needed:
+                    continue  # stays idle and unusable until it charges
 
             del self.pending[asg.request_id]
             self._leg[v] = (deadhead_mi, deadhead_s)
@@ -156,6 +190,7 @@ class Simulator:
             elif kind == EV_PICKUP:
                 req = self.requests[b]
                 deadhead_mi, deadhead_s = self._leg.pop(a, (0.0, 0.0))
+                self.fleet.consume(a, deadhead_mi)
                 self.metrics.record_pickup(
                     req.request_time, t - req.request_time, deadhead_mi, deadhead_s
                 )
@@ -164,9 +199,37 @@ class Simulator:
                 self.fleet.begin_trip(a, req.dest, t + trip_s)
                 self._push(t + trip_s, EV_DROPOFF, a, req.id)
 
+            elif kind == EV_CHARGE_ARRIVAL:
+                site = b
+                target = config.BATTERY_RANGE_MILES * config.CHARGE_TARGET_FRACTION
+                deficit = max(0.0, target - float(self.fleet.range_mi[a]))
+                secs = 60.0 * deficit / config.CHARGE_MILES_PER_MINUTE
+                mi, drive_s = self._charge_leg.pop(a, (0.0, 0.0))
+                self.metrics.record_charge(t, secs + drive_s, mi)
+                self.fleet.free_at[a] = t + secs
+                self._push(t + secs, EV_CHARGE_COMPLETE, a, site)
+
+            elif kind == EV_CHARGE_COMPLETE:
+                self.fleet.range_mi[a] = (
+                    config.BATTERY_RANGE_MILES * config.CHARGE_TARGET_FRACTION
+                )
+                if self.charging is not None:
+                    self.charging.release(b)
+                self._charge_site.pop(a, None)
+                self.fleet.charging_zone[a] = -1
+                self.fleet.release(a, t)
+                self._apply(
+                    self.policy.on_vehicle_idle(
+                        t, a, self.pending, self.fleet, self.world
+                    )
+                )
+
             elif kind == EV_DROPOFF:
                 req = self.requests[b]
                 hour = int(t // 3600) % 24
+                self.fleet.consume(a, self.world.dist_mi(req.origin, req.dest))
+                if self.fleet.range_mi[a] <= 0.0:
+                    self.metrics.record_stranded(t)
                 self.metrics.record_dropoff(
                     req.request_time,
                     self.world.dist_mi(req.origin, req.dest),

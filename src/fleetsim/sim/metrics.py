@@ -88,6 +88,13 @@ class Metrics:
     reposition_miles: float = 0.0
     reposition_seconds: float = 0.0
     repositions: int = 0
+    # Charging takes a vehicle offline. The miles driven to reach a charger are
+    # empty miles like any other; the time plugged in is capacity withdrawn
+    # from the fleet, which is the cost the pseudo-request has to price.
+    charge_sessions: int = 0
+    charge_seconds: float = 0.0
+    charge_deadhead_miles: float = 0.0
+    stranded: int = 0
 
     _vehicle_seconds: float = 0.0
 
@@ -123,12 +130,28 @@ class Metrics:
         self.reposition_miles += miles
         self.reposition_seconds += seconds
 
+    def record_charge(self, now: float, seconds: float, deadhead_mi: float) -> None:
+        if not self.counting(now):
+            return
+        self.charge_sessions += 1
+        self.charge_seconds += seconds
+        self.charge_deadhead_miles += deadhead_mi
+
+    def record_stranded(self, now: float) -> None:
+        """A vehicle that ran out of range mid-leg. Should be zero; if it is
+        not, the reserve is too small or the policy is charging too late."""
+        if not self.counting(now):
+            return
+        self.stranded += 1
+
     def set_fleet_exposure(self, n_vehicles: int, seconds: float) -> None:
         self._vehicle_seconds = n_vehicles * seconds
 
     def summary(self) -> dict:
         requests = self.served + self.abandoned
-        empty_mi = self.deadhead_miles + self.reposition_miles
+        empty_mi = (
+            self.deadhead_miles + self.reposition_miles + self.charge_deadhead_miles
+        )
         total_mi = empty_mi + self.revenue_miles
         return {
             "requests": requests,
@@ -154,6 +177,12 @@ class Metrics:
             "empty_miles": empty_mi,
             "empty_pct_of_miles": 100 * empty_mi / total_mi if total_mi else 0.0,
             "empty_mi_per_trip": empty_mi / self.served if self.served else 0.0,
+            "charge_sessions": self.charge_sessions,
+            "charge_deadhead_miles": self.charge_deadhead_miles,
+            "charging_pct": 100 * self.charge_seconds / self._vehicle_seconds
+            if self._vehicle_seconds
+            else 0.0,
+            "stranded": self.stranded,
             "deadhead_mi_per_trip": self.deadhead_miles / self.served
             if self.served
             else 0.0,

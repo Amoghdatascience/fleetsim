@@ -91,6 +91,29 @@ ABANDON_AFTER_SECONDS = 900.0
 # Requests arriving in the final ABANDON_AFTER_SECONDS are simulated but not
 # counted, so every counted request has time to resolve one way or the other.
 
+# --- Charging --------------------------------------------------------------
+# State of charge is tracked as remaining range in miles, which depletes 1:1
+# with every mile driven -- revenue, pickup deadhead and repositioning alike.
+
+BATTERY_RANGE_MILES = 250.0
+CHARGE_MILES_PER_MINUTE = 6.0  # ~30 min for 180 miles, Supercharger-like
+CHARGE_TARGET_FRACTION = 0.85  # charging sessions stop here, not at 100%
+
+# A vehicle below this cannot be dispatched to a rider: it must charge. The
+# reserve covers the drive to a charger from anywhere in the borough.
+MIN_DISPATCH_RANGE_MILES = 20.0
+
+N_CHARGING_ZONES = 10
+CHARGERS_PER_ZONE = 12
+
+# Baseline policy: charge when below this fraction of full.
+NAIVE_CHARGE_THRESHOLD = 0.20
+
+# Vehicles start with a spread of charge rather than all full. A fleet that
+# begins uniformly full spends the first simulated day with charging inactive,
+# which measures the initial condition rather than the policy.
+INITIAL_SOC_RANGE = (0.30, 1.00)
+
 COLUMNS_NEEDED = [
     "hvfhs_license_num",
     "request_datetime",

@@ -52,10 +52,16 @@ class Scenario:
         return df.loc[m, "wait_seconds"] / 60
 
 
-def run(scenario: Scenario, policy, fleet_size: int, seed: int = config.SIM_SEED) -> dict:
+def run(scenario: Scenario, policy, fleet_size: int, seed: int = config.SIM_SEED,
+        charging=None) -> dict:
+    # A fleet that starts uniformly full spends the first simulated day with
+    # charging inactive, measuring the initial condition rather than the policy.
     fleet = FleetState.seeded_by_demand(
-        fleet_size, scenario.world.zone_ids, scenario.pickup_counts, seed
+        fleet_size, scenario.world.zone_ids, scenario.pickup_counts, seed,
+        randomise_soc=charging is not None,
     )
+    if charging is not None:
+        charging.reset()
     metrics = Metrics(
         warmup_until=config.WARMUP_SECONDS,
         count_until=scenario.end_time - config.ABANDON_AFTER_SECONDS,
@@ -63,7 +69,7 @@ def run(scenario: Scenario, policy, fleet_size: int, seed: int = config.SIM_SEED
     )
     sim = Simulator(
         scenario.requests, fleet, scenario.world, policy, metrics,
-        config.ABANDON_AFTER_SECONDS,
+        config.ABANDON_AFTER_SECONDS, charging=charging,
     )
     t0 = time.perf_counter()
     sim.run(scenario.end_time)
@@ -81,6 +87,13 @@ def run(scenario: Scenario, policy, fleet_size: int, seed: int = config.SIM_SEED
                       ("solve_count", "solves")):
         if hasattr(policy, attr):
             row[key] = getattr(policy, attr)
+    if getattr(policy, "shadow_samples", None):
+        row["shadow_price_s"] = float(np.mean(policy.shadow_samples))
+    if getattr(policy, "soc_at_charge", None):
+        soc = np.array(policy.soc_at_charge)
+        row["soc_at_charge_mean"] = float(soc.mean())
+        row["soc_at_charge_p10"] = float(np.quantile(soc, 0.1))
+        row["soc_at_charge_p90"] = float(np.quantile(soc, 0.9))
     if hasattr(policy, "max_problem_size"):
         row["max_requests_in_solve"] = policy.max_problem_size[0]
         row["max_vehicles_in_solve"] = policy.max_problem_size[1]

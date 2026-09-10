@@ -17,7 +17,7 @@ identical inputs.
 | 2. World model (travel-time matrix) | built, validated on holdout |
 | 3. Fleet state | built |
 | 4. Event loop | built |
-| 5. Dispatch policy | greedy + batched assignment + repositioning; charging next |
+| 5. Dispatch policy | all four rungs built |
 | 6. Metrics | built, streaming |
 | 7. Experiment harness | built, 2-D sweep |
 
@@ -256,6 +256,62 @@ Three things make this a finding rather than a failed experiment:
   repositioning is inert. Evaluating it there measures the regime, not the
   policy -- the same trap as lambda in an oversupplied fleet.
 
+## Policy 4: charging
+
+Vehicles carry 250 miles of range, depleting with every mile driven -- revenue,
+pickup deadhead and repositioning alike. 120 chargers sit at 10 sites, placed by
+greedy k-median over the travel-time matrix so each site minimises the
+demand-weighted time to reach a charger (8.8 min on average). Siting is itself
+an optimisation; hand-picking the busiest zones would put chargers exactly where
+vehicles are most valuable and quietly flatter the policy.
+
+Two ways to decide when to plug in: a naive state-of-charge threshold, and the
+spec's idea -- a charging slot as another row in the same min-cost matrix as the
+rider requests.
+
+**The control matters here.** With no charging policy at all, batteries deplete,
+vehicles fall below the dispatch reserve and 4-12% of demand goes unserved at
+fleet sizes that would otherwise serve everything.
+
+At fleet 5000:
+
+| | naive threshold | joint min-cost |
+|---|---|---|
+| unserved | 0.00% | 0.00% |
+| rider wait p50 | 7.29 min | 7.29 min |
+| empty miles per trip | 0.941 | **0.920** |
+| charging sessions | 2,007 | 2,969 |
+| **deadhead per session** | **2.65 mi** | **1.01 mi** |
+| total deadhead to chargers | 5,312 mi | **2,992 mi** |
+| state of charge at plug-in | 10 / 17 / 20% | 25 / 28 / 30% |
+
+![charging](figures/policy4_charging.png)
+
+The joint solve charges **48% more often but 2.6x closer**, cutting total
+deadhead-to-charger by 44%. A fixed threshold fires wherever the vehicle happens
+to be at 20%; the joint solve takes a charger while one is near, even at 28%,
+because at that moment it is cheap. The bottom-left panel shows it directly --
+the rule spikes at its threshold, the solve sits in a band where charging
+happens to be convenient.
+
+### The opportunity cost is priced by the solve, not by a constant
+
+The urgency term says only how much a *particular vehicle* wants to charge. It
+says nothing about whether the fleet can spare it, and it does not need to: if a
+vehicle is the only one near waiting riders, sending it to a charger forces
+those riders onto worse vehicles, which raises the objective, and the solver
+declines. **Measured shadow price: 24 s of rider ETA per charging assignment**
+(p90 63 s), sampled by re-solving without the charging rows. Small precisely
+because the solver only ever charges vehicles nobody is competing for.
+
+### The honest cost
+
+Charging earlier takes vehicles offline sooner, and where supply is tight that
+shows: at fleet 3500 and 4000 the joint solve leaves slightly *more* demand
+unserved than the threshold (4.08% vs 3.48%, 1.23% vs 0.83%) while still driving
+fewer empty miles. It is a trade, not a free win. At fleet 5000 and above, where
+availability is not binding, it is strictly better.
+
 ## The ceiling that bounds all of this
 
 **52% of pickups already have the vehicle in the requesting zone**, and the
@@ -356,10 +412,11 @@ uv run python scripts/06_frontier.py        # 6 windows x 6 lambdas, 37 runs
 uv run python scripts/07_frontier_figure.py # the headline frontier
 uv run python scripts/08_fleet_robustness.py # frontier vs fleet size, 36 runs
 uv run python scripts/09_policy3.py         # repositioning, dumb vs oracle
+uv run python scripts/13_policy4.py         # charging, naive vs joint solve
 uv run python scripts/10_profile.py --policy greedy --tag after
 uv run python scripts/11_memory.py --tag after   # peak RSS vs fleet x days
 uv run python scripts/12_perf_figure.py     # before/after chart
-uv run pytest -q                            # 20 tests incl. fixed-seed golden run
+uv run pytest -q                            # 27 tests incl. fixed-seed golden run
 ```
 
 ## Layout
@@ -378,5 +435,7 @@ src/fleetsim/
   policy/batched.py      policy 2: batched min-cost assignment
   policy/repositioning.py policy 3: min-cost flow toward forecast demand
   world/forecast.py      dumb historical mean, and the oracle bound
+  world/charging.py      charger siting by greedy k-median
+  policy/charging.py     policy 4: naive threshold, and the joint solve
   experiment.py          layer 7: scenarios held constant across a sweep
 ```

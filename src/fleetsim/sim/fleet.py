@@ -16,18 +16,23 @@ from enum import IntEnum
 
 import numpy as np
 
+from fleetsim import config
+
 
 class Status(IntEnum):
     IDLE = 0
     EN_ROUTE = 1  # dispatched, driving empty to the rider (deadhead)
     ON_TRIP = 2  # rider on board
     REPOSITIONING = 3  # driving empty to where demand is expected
+    CHARGING = 4  # plugged in, offline
 
 
 class FleetState:
-    __slots__ = ("zone", "status", "free_at", "assigned_request", "n", "_zone_ids")
+    __slots__ = ("zone", "status", "free_at", "assigned_request", "n",
+                 "_zone_ids", "range_mi", "charging_zone")
 
-    def __init__(self, n: int, zone_ids: np.ndarray, initial_zones: np.ndarray):
+    def __init__(self, n: int, zone_ids: np.ndarray, initial_zones: np.ndarray,
+                 range_mi: np.ndarray | None = None):
         self.n = n
         self._zone_ids = zone_ids
         # zone is a *matrix index*, not a zone ID: the vehicle's current zone
@@ -37,10 +42,18 @@ class FleetState:
         self.status = np.zeros(n, dtype=np.uint8)
         self.free_at = np.zeros(n, dtype=np.float64)
         self.assigned_request = np.full(n, -1, dtype=np.int64)
+        # Remaining range in miles. Depletes with every mile driven.
+        self.range_mi = (
+            np.full(n, config.BATTERY_RANGE_MILES, dtype=np.float64)
+            if range_mi is None
+            else range_mi.astype(np.float64)
+        )
+        self.charging_zone = np.full(n, -1, dtype=np.int32)
 
     @classmethod
     def seeded_by_demand(
-        cls, n: int, zone_ids: np.ndarray, pickup_counts: np.ndarray, seed: int
+        cls, n: int, zone_ids: np.ndarray, pickup_counts: np.ndarray, seed: int,
+        randomise_soc: bool = False,
     ) -> "FleetState":
         """Place vehicles in proportion to historical pickup demand.
 
@@ -52,10 +65,35 @@ class FleetState:
         rng = np.random.default_rng(seed)
         p = pickup_counts.astype(np.float64)
         p = p / p.sum()
-        return cls(n, zone_ids, rng.choice(len(zone_ids), size=n, p=p))
+        zones = rng.choice(len(zone_ids), size=n, p=p)
+        range_mi = None
+        if randomise_soc:
+            lo, hi = config.INITIAL_SOC_RANGE
+            range_mi = rng.uniform(lo, hi, size=n) * config.BATTERY_RANGE_MILES
+        return cls(n, zone_ids, zones, range_mi)
 
     def idle_vehicles(self) -> np.ndarray:
         return np.flatnonzero(self.status == Status.IDLE)
+
+    def dispatchable(self) -> np.ndarray:
+        """Idle vehicles with enough charge to be given a rider. A vehicle
+        below the reserve is idle but unusable until it charges -- that gap is
+        the whole reason charging competes for the same vehicles."""
+        return np.flatnonzero(
+            (self.status == Status.IDLE)
+            & (self.range_mi > config.MIN_DISPATCH_RANGE_MILES)
+        )
+
+    def consume(self, vehicle: int, miles: float) -> None:
+        self.range_mi[vehicle] = max(0.0, self.range_mi[vehicle] - miles)
+
+    def begin_charge(self, vehicle: int, zone: int, done_at: float) -> None:
+        """Plugged in and offline. The range credit is applied on completion by
+        the engine, which owns the charge curve."""
+        self.status[vehicle] = Status.CHARGING
+        self.zone[vehicle] = zone
+        self.charging_zone[vehicle] = zone
+        self.free_at[vehicle] = done_at
 
     def n_idle(self) -> int:
         return int((self.status == Status.IDLE).sum())
