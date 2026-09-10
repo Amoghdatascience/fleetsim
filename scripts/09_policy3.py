@@ -27,6 +27,23 @@ if __name__ == "__main__":
     hist = F.historical_mean(df[df["split"] == "train"], sc.world.zone_ids)
     orc = F.oracle(sc.requests, sc.world.zone_ids)
 
+    # The reachability cap is swept, not assumed: it turned out to gate the
+    # policy far harder than any tuning parameter.
+    caps = [600.0, 1200.0, 1800.0, 3600.0]
+    cap_rows = []
+    base = run(sc, BatchedAssignment(30, 0.0), 5000)
+    cap_rows.append(base | {"cap_min": 0, "forecast": "none"})
+    for cap in caps:
+        for tag, fc in (("historical", hist), ("oracle", orc)):
+            r = run(sc, BatchedWithRepositioning(
+                fc, 30, 0.0, max_reposition_eta_s=cap), 5000)
+            cap_rows.append(r | {"cap_min": cap / 60, "forecast": tag})
+            print(f"  cap {cap/60:>4.0f}m {tag:11s} wait {r['wait_all_p50_min']:5.2f} "
+                  f"empty {r['empty_mi_per_trip']:.3f} moves {r['repositions']:,}",
+                  flush=True)
+    caps_df = pd.DataFrame(cap_rows)
+    caps_df.to_csv(config.ARTIFACTS / "reposition_caps.csv", index=False)
+
     rows = []
     for fleet in FLEETS:
         for tag, p in [
@@ -96,8 +113,27 @@ if __name__ == "__main__":
     ax.set_title("~1% less wait for ~7% more empty miles")
     ax.legend(fontsize=8); ax.grid(alpha=0.3)
 
-    # 4. the quantisation ceiling
+    # 4. the cap that was gating everything
     ax = axes[1, 1]
+    z = caps_df[caps_df["forecast"] != "none"]
+    for tag, colour in (("historical", "#3b6ea5"), ("oracle", "#2a9d5c")):
+        q = z[z["forecast"] == tag].sort_values("cap_min")
+        ax.plot(q["empty_mi_per_trip"], q["wait_all_p50_min"], "-o", ms=5,
+                color=colour, label=f"forecast: {tag}")
+        for _, r in q.iterrows():
+            ax.annotate(f"{r['cap_min']:.0f}m", (r["empty_mi_per_trip"],
+                        r["wait_all_p50_min"]), fontsize=7,
+                        xytext=(4, 4), textcoords="offset points")
+    b0 = caps_df[caps_df["forecast"] == "none"].iloc[0]
+    ax.scatter([b0["empty_mi_per_trip"]], [b0["wait_all_p50_min"]], marker="*",
+               s=300, color="#c4622d", edgecolor="k", zorder=4,
+               label="no repositioning")
+    ax.set_xlabel("empty miles per trip"); ax.set_ylabel("rider wait p50 (min)")
+    ax.set_title("Reachability cap: every point is a poor trade,\nand it worsens the harder you push")
+    ax.legend(fontsize=8); ax.grid(alpha=0.3)
+
+    # the quantisation ceiling
+    fig2, ax = plt.subplots(figsize=(7, 5))
     w = sc.world
     hour = 18
     Z = w.n_zones
@@ -116,4 +152,7 @@ if __name__ == "__main__":
     fig.tight_layout()
     out = config.FIGURES / "policy3_repositioning.png"
     fig.savefig(out, dpi=140)
-    print(f"\nfigure -> {out}")
+    fig2.tight_layout()
+    out2 = config.FIGURES / "quantisation_ceiling.png"
+    fig2.savefig(out2, dpi=140)
+    print(f"\nfigures -> {out}, {out2}")

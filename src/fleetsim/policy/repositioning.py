@@ -33,7 +33,7 @@ class BatchedWithRepositioning(BatchedAssignment):
         horizon_s: float = 900.0,
         reposition_every: int = 4,
         max_moves: int = 150,
-        max_reposition_eta_s: float = 600.0,
+        max_reposition_eta_s: float = 1200.0,
         min_idle: int = 20,
         **kw,
     ):
@@ -42,6 +42,12 @@ class BatchedWithRepositioning(BatchedAssignment):
         self.horizon_s = horizon_s
         self.reposition_every = reposition_every
         self.max_moves = max_moves
+        # 600s looks like a sensible "do not send a car more than ten minutes
+        # away", and silently disables the policy when it matters most: at
+        # midday only 5.5% of zone pairs are within 600s, against 34% at 3am.
+        # Under that cap almost every move happened overnight, when travel is
+        # 0.6x and there is little demand to serve. The cap must clear the
+        # median inter-zone time at peak (~21 min), not at night.
         self.max_reposition_eta_s = max_reposition_eta_s
         self.min_idle = min_idle
         self._tick = 0

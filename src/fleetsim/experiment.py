@@ -8,7 +8,7 @@ this layer produces a result worth showing anyone.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pandas as pd
@@ -31,20 +31,45 @@ class Scenario:
     pickup_counts: np.ndarray
     day: object
     end_time: float = config.SIM_END_SECONDS
+    start_time: float = 0.0
+    label: str = "full-day"
 
     @classmethod
-    def load(cls, day=None, hours: float | None = None) -> "Scenario":
+    def load(cls, day=None, hours: float | None = None,
+             start_hour: float = 0.0) -> "Scenario":
+        """A window of one day's demand.
+
+        `start_hour` matters more than it looks. Truncating from midnight lands
+        in the demand trough, where supply is loose and both lambda and the
+        charging urgency term are provably inert -- a short scenario taken from
+        there tests nothing about either policy. Windows meant to be contested
+        should start at a peak.
+        """
         df = load_slice()
         world = TravelTimeMatrix.load()
         if day is None:
             day = sorted(df.loc[df["split"] == "holdout", "date"].unique())[0]
         requests = requests_from_frame(df, day, world)
-        end = config.SIM_END_SECONDS if hours is None else hours * 3600.0
-        if hours is not None:
-            requests = [r for r in requests if r.request_time < end]
+
+        start = start_hour * 3600.0
+        end = config.SIM_END_SECONDS if hours is None else start + hours * 3600.0
+        if start or hours is not None:
+            # Request id is the index into this list, so a filtered window must
+            # be renumbered. Taking a prefix from midnight happened to preserve
+            # that; any other window does not.
+            requests = [
+                replace(r, id=i)
+                for i, r in enumerate(
+                    r for r in requests if start <= r.request_time < end
+                )
+            ]
+        label = (
+            "full-day" if not start and hours is None
+            else f"{start_hour:g}h+{hours:g}h"
+        )
         counts = df[df["split"] == "train"]["PULocationID"].value_counts()
         pickup_counts = np.array([counts.get(int(z), 1) for z in world.zone_ids])
-        return cls(requests, world, pickup_counts, day, end)
+        return cls(requests, world, pickup_counts, day, end, start, label)
 
     def observed_wait(self) -> pd.Series:
         df = load_slice()
@@ -53,17 +78,28 @@ class Scenario:
 
 
 def run(scenario: Scenario, policy, fleet_size: int, seed: int = config.SIM_SEED,
-        charging=None) -> dict:
+        charging=None, soc_range: tuple[float, float] | None = None,
+        placement: str = "demand") -> dict:
     # A fleet that starts uniformly full spends the first simulated day with
     # charging inactive, measuring the initial condition rather than the policy.
+    # "uniform" spreads vehicles evenly across zones instead of in proportion to
+    # demand. In a city this skewed that is an immediately, badly misplaced
+    # fleet -- which is exactly the state repositioning exists to correct, and
+    # the only way to exercise it inside a short window. Left to itself the
+    # mismatch takes many hours to develop, so a demand-seeded three-hour run
+    # orders zero moves.
+    counts = (
+        scenario.pickup_counts if placement == "demand"
+        else np.ones_like(scenario.pickup_counts)
+    )
     fleet = FleetState.seeded_by_demand(
-        fleet_size, scenario.world.zone_ids, scenario.pickup_counts, seed,
-        randomise_soc=charging is not None,
+        fleet_size, scenario.world.zone_ids, counts, seed,
+        randomise_soc=charging is not None, soc_range=soc_range,
     )
     if charging is not None:
         charging.reset()
     metrics = Metrics(
-        warmup_until=config.WARMUP_SECONDS,
+        warmup_until=scenario.start_time + config.WARMUP_SECONDS,
         count_until=scenario.end_time - config.ABANDON_AFTER_SECONDS,
         abandon_after_s=config.ABANDON_AFTER_SECONDS,
     )
@@ -77,6 +113,8 @@ def run(scenario: Scenario, policy, fleet_size: int, seed: int = config.SIM_SEED
 
     row = metrics.summary() | {
         "policy": policy.name,
+        "scenario": scenario.label,
+        "placement": placement,
         "fleet": fleet_size,
         "seed": seed,
         "events": sim.events_processed,

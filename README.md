@@ -226,91 +226,60 @@ Min-cost flow from idle vehicles to forecast demand, run against a deliberately
 dumb forecast (historical mean by zone-hour) and against an oracle that reads
 the simulated day's realised demand.
 
-**It is a bad trade, and that is the result.** At fleet 5000:
+**It is a bad trade, and that is the result.** At fleet 5000, with a 20-minute
+reachability cap:
 
 | | no repositioning | repositioning |
 |---|---|---|
-| rider wait p50 | 7.38 min | 7.29 min (-1.2%) |
-| *pickup* deadhead | 0.906 mi/trip | 0.896 mi/trip (-1.1%) |
-| **total empty miles** | **0.906 mi/trip** | **0.966 mi/trip (+6.6%)** |
+| rider wait p50 | 7.38 min | 6.79 min (**-8.0%**) |
+| rider wait p90 | 10.62 min | 9.29 min (-12.5%) |
+| *pickup* deadhead | 0.906 mi/trip | 0.79 mi/trip |
+| **total empty miles** | **0.906 mi/trip** | **1.697 mi/trip (+87%)** |
+| moves ordered | 0 | 66,645 |
 
-Repositioning costs roughly **5.5% more empty miles per 1% of wait removed**,
-and that exchange rate is near-constant from 5,000 moves per day up to 25,000.
+Repositioning genuinely buys rider wait -- 8% at the median, 12.5% at p90 -- and
+nearly doubles empty mileage to do it. The exchange rate is roughly **11% more
+empty miles per 1% of wait removed**, and it gets worse the harder you push:
+raising the cap from 10 to 20 minutes moves the ratio from 5.5 to 10.9, and past
+20 minutes wait stops improving while mileage keeps climbing.
+
+Holds across fleet sizes: -7.6% wait / +62% miles at 4000, -8.0% / +87% at 5000,
+-5.6% / +84% at 6000.
 
 ![repositioning](figures/policy3_repositioning.png)
 
-Three things make this a finding rather than a failed experiment:
+### The reachability cap was gating the whole policy
 
-- **Pickup deadhead falls while total empty miles rise.** Reporting pickup
-  deadhead alone -- the obvious metric -- would show repositioning as a free
-  win. It is not: it buys wait with fuel.
-- **The oracle does not beat the dumb forecast.** A forecast with perfect
-  knowledge of the day performs identically, and the horizon (5 / 15 / 30 / 60
-  min) makes no difference either. So the null result is not "the forecast is
-  too weak" -- it is about the geography. This is exactly what the dumb/oracle
-  bracket exists to distinguish, and it could not have been concluded from the
-  dumb run alone.
-- **Regime matters more than tuning.** At fleet 3000 the median idle count is
-  71 vehicles across the whole fleet; vehicles are reassigned within a tick of
-  freeing up, so there is no misplaced idle capacity to correct and
-  repositioning is inert. Evaluating it there measures the regime, not the
-  policy -- the same trap as lambda in an oversupplied fleet.
+The first version of this used a 600-second cap -- "do not send a car more than
+ten minutes away", which sounds reasonable and is not. **At midday only 5.5% of
+zone pairs are within 600 s, against 34% at 3am.** The cap sat below the median
+inter-zone travel time at peak (21 min), so repositioning was structurally
+silenced exactly when demand was highest, and almost every move it did make
+happened overnight when travel is 0.6x and there is little demand to serve.
 
-## Policy 4: charging
+Under that cap repositioning looked nearly inert: -1.2% wait for +6.6% miles.
+The direction of the conclusion survived, but the magnitude was measuring the
+cap rather than the policy. Any parameter compared against a congestion-varying
+quantity has to clear it at peak, not on average.
 
-Vehicles carry 250 miles of range, depleting with every mile driven -- revenue,
-pickup deadhead and repositioning alike. 120 chargers sit at 10 sites, placed by
-greedy k-median over the travel-time matrix so each site minimises the
-demand-weighted time to reach a charger (8.8 min on average). Siting is itself
-an optimisation; hand-picking the busiest zones would put chargers exactly where
-vehicles are most valuable and quietly flatter the policy.
+### The oracle is strictly worse than the dumb forecast
 
-Two ways to decide when to plug in: a naive state-of-charge threshold, and the
-spec's idea -- a charging slot as another row in the same min-cost matrix as the
-rider requests.
+With the cap corrected, a forecast that reads the day's realised demand achieves
+**identical** wait to the historical mean (6.79 min at every fleet size) while
+ordering 20-30% more moves and burning 20-30% more empty miles.
 
-**The control matters here.** With no charging policy at all, batteries deplete,
-vehicles fall below the dispatch reserve and 4-12% of demand goes unserved at
-fleet sizes that would otherwise serve everything.
+That is a sharper result than "the oracle does not help". Perfect knowledge of
+where demand will be does not reduce wait at all here -- it simply drives the
+optimiser to move more. The bottleneck is not prediction, and this could not
+have been concluded from the dumb run alone. It is what the bracket is for.
 
-At fleet 5000:
+### Regime matters more than tuning
 
-| | naive threshold | joint min-cost |
-|---|---|---|
-| unserved | 0.00% | 0.00% |
-| rider wait p50 | 7.29 min | 7.29 min |
-| empty miles per trip | 0.941 | **0.920** |
-| charging sessions | 2,007 | 2,969 |
-| **deadhead per session** | **2.65 mi** | **1.01 mi** |
-| total deadhead to chargers | 5,312 mi | **2,992 mi** |
-| state of charge at plug-in | 10 / 17 / 20% | 25 / 28 / 30% |
-
-![charging](figures/policy4_charging.png)
-
-The joint solve charges **48% more often but 2.6x closer**, cutting total
-deadhead-to-charger by 44%. A fixed threshold fires wherever the vehicle happens
-to be at 20%; the joint solve takes a charger while one is near, even at 28%,
-because at that moment it is cheap. The bottom-left panel shows it directly --
-the rule spikes at its threshold, the solve sits in a band where charging
-happens to be convenient.
-
-### The opportunity cost is priced by the solve, not by a constant
-
-The urgency term says only how much a *particular vehicle* wants to charge. It
-says nothing about whether the fleet can spare it, and it does not need to: if a
-vehicle is the only one near waiting riders, sending it to a charger forces
-those riders onto worse vehicles, which raises the objective, and the solver
-declines. **Measured shadow price: 24 s of rider ETA per charging assignment**
-(p90 63 s), sampled by re-solving without the charging rows. Small precisely
-because the solver only ever charges vehicles nobody is competing for.
-
-### The honest cost
-
-Charging earlier takes vehicles offline sooner, and where supply is tight that
-shows: at fleet 3500 and 4000 the joint solve leaves slightly *more* demand
-unserved than the threshold (4.08% vs 3.48%, 1.23% vs 0.83%) while still driving
-fewer empty miles. It is a trade, not a free win. At fleet 5000 and above, where
-availability is not binding, it is strictly better.
+At fleet 3000 the median idle count is 71 vehicles across the whole fleet;
+vehicles are reassigned within a tick of freeing up, so there is no misplaced
+idle capacity to correct and repositioning is inert. Evaluating it there
+measures the regime, not the policy -- the same trap as lambda in an
+oversupplied fleet.
 
 ## The ceiling that bounds all of this
 

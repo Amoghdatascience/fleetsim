@@ -53,7 +53,7 @@ class FleetState:
     @classmethod
     def seeded_by_demand(
         cls, n: int, zone_ids: np.ndarray, pickup_counts: np.ndarray, seed: int,
-        randomise_soc: bool = False,
+        randomise_soc: bool = False, soc_range: tuple[float, float] | None = None,
     ) -> "FleetState":
         """Place vehicles in proportion to historical pickup demand.
 
@@ -67,8 +67,8 @@ class FleetState:
         p = p / p.sum()
         zones = rng.choice(len(zone_ids), size=n, p=p)
         range_mi = None
-        if randomise_soc:
-            lo, hi = config.INITIAL_SOC_RANGE
+        if randomise_soc or soc_range is not None:
+            lo, hi = soc_range or config.INITIAL_SOC_RANGE
             range_mi = rng.uniform(lo, hi, size=n) * config.BATTERY_RANGE_MILES
         return cls(n, zone_ids, zones, range_mi)
 
