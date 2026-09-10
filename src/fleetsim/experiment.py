@@ -118,6 +118,10 @@ def run(scenario: Scenario, policy, fleet_size: int, seed: int = config.SIM_SEED
         "fleet": fleet_size,
         "seed": seed,
         "events": sim.events_processed,
+        # Heap high-water mark. Deterministic, hardware-independent, and the
+        # counter that makes an O(n) memory regression visible: pre-loading two
+        # entries per request put this at 2.8M for an 8-day run.
+        "max_heap": sim.max_heap_size,
         "runtime_s": runtime,
     }
     # Batched policies carry the numbers the latency budget needs.

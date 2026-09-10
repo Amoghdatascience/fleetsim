@@ -1,19 +1,22 @@
 """Shared fixtures, a run cache, and the fast/slow split.
 
-Two tiers:
+Two tiers, split by what they need as much as by how long they take.
 
-*fast* (default) runs on a three-hour window over the morning peak. It guards
-structure -- the invariants that break silently, including the three cases where
-a cost term turned out to be provably inert. It finishes in seconds, so it can
-gate every commit.
+*fast* (default) runs against the committed CI fixture -- 20,000 requests over
+the morning peak, 348 KB in the repository. It needs no raw data, so it runs
+anywhere, including CI, and finishes in seconds. It guards *structure*: the
+invariants that break silently, including three cases where a cost term turned
+out to be provably inert.
 
-*slow* (`--slow`) runs full simulated days. Those are the runs the headline
-numbers in the README come from; several of the claims only develop over a full
-day, because batteries deplete and idle capacity accumulates on that timescale.
+*slow* (`--slow`) runs full simulated days against the real development slice.
+Those are the runs the README numbers come from, and several claims only develop
+over a full day. The slice is 462 MB and not in the repository, so these skip
+automatically when it is absent.
 
-The window start matters. Truncating from midnight lands in the demand trough,
-where supply is loose, and both lambda and the charging urgency term are
-provably inert there -- a short scenario taken from midnight tests neither.
+The window start is load-bearing. Truncating from midnight lands in the demand
+trough, where supply is loose and both lambda and the charging urgency term are
+provably inert -- a short scenario taken from there tests neither. The fixture
+covers 08:00-11:00.
 """
 
 from __future__ import annotations
@@ -21,35 +24,62 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from fleetsim.data.prepare import load_slice
+from fleetsim import config as fleetsim_config
+from fleetsim import fixture
 from fleetsim.experiment import Scenario, run
-from fleetsim.world import forecast as F
-from fleetsim.world.charging import place_chargers
-from fleetsim.world.travel_time import TravelTimeMatrix
 
-# Morning peak. Contested at fleet 3000 (~20% unserved) and ~5x faster than a
-# full day.
-PEAK_START_HOUR = 8
-PEAK_HOURS = 3
+# Fleet sizes calibrated to the fixture's 20,000 requests. Each names the regime
+# it puts the fleet in, because every policy here is only testable in one.
+CONTESTED_FLEET = 2000    # ~27% unserved: nothing is idle
+BALANCED_FLEET = 3000     # ~2% unserved: batching beats greedy on every KPI
+LOOSE_FLEET = 4000        # 0% unserved: idle capacity exists to reposition
+OVERSUPPLIED_FLEET = 4500  # vehicles outnumber requests: lambda is provably inert
 
-# A fleet already needing charge, so charging is active inside a short window.
-# Over three hours a fleet starting at normal charge barely depletes: the naive
-# threshold fired exactly once, which tests nothing.
 DEPLETED_SOC = (0.08, 0.35)
 
 
 def pytest_addoption(parser):
     parser.addoption("--slow", action="store_true",
-                     help="also run the full-day tests behind the headline numbers")
+                     help="also run the full-day tests behind the README numbers")
 
 
 def pytest_collection_modifyitems(config, items):
-    if config.getoption("--slow"):
+    if not config.getoption("--slow"):
+        skip = pytest.mark.skip(reason="full-day run; pass --slow")
+        for item in items:
+            if "slow" in item.keywords:
+                item.add_marker(skip)
         return
-    skip = pytest.mark.skip(reason="full-day run; pass --slow")
-    for item in items:
-        if "slow" in item.keywords:
-            item.add_marker(skip)
+    if not fleetsim_config.SLICE_PARQUET.exists():
+        skip = pytest.mark.skip(
+            reason=f"needs the development slice at "
+                   f"{fleetsim_config.SLICE_PARQUET}; "
+                   "run scripts/01_prepare_data.py"
+        )
+        for item in items:
+            if "slow" in item.keywords:
+                item.add_marker(skip)
+
+
+@pytest.fixture(scope="session")
+def peak():
+    """The committed CI fixture: 08:00-11:00, 20,000 requests, no raw data."""
+    return fixture.load()
+
+
+@pytest.fixture(scope="session")
+def world(peak):
+    return peak.world
+
+
+@pytest.fixture(scope="session")
+def net(peak):
+    return fixture.charging_network(peak)
+
+
+@pytest.fixture(scope="session")
+def forecasts(peak):
+    return fixture.demand_forecast(peak)
 
 
 @pytest.fixture(scope="session")
@@ -60,36 +90,28 @@ def depleted_soc():
 
 
 @pytest.fixture(scope="session")
-def slice_df():
-    return load_slice()
-
-
-@pytest.fixture(scope="session")
-def world():
-    return TravelTimeMatrix.load()
-
-
-@pytest.fixture(scope="session")
-def peak():
-    return Scenario.load(start_hour=PEAK_START_HOUR, hours=PEAK_HOURS)
-
-
-@pytest.fixture(scope="session")
 def full_day():
     return Scenario.load()
 
 
 @pytest.fixture(scope="session")
-def net(world, slice_df):
-    counts = slice_df[slice_df["split"] == "train"]["PULocationID"].value_counts()
-    demand = np.array([counts.get(int(z), 1) for z in world.zone_ids])
-    return place_chargers(world, demand)
+def real_forecast(full_day):
+    from fleetsim.data.prepare import load_slice
+    from fleetsim.world import forecast as F
+
+    df = load_slice()
+    return F.historical_mean(df[df["split"] == "train"], full_day.world.zone_ids)
 
 
 @pytest.fixture(scope="session")
-def forecasts(world, slice_df):
-    train = slice_df[slice_df["split"] == "train"]
-    return F.historical_mean(train, world.zone_ids)
+def real_net(full_day):
+    from fleetsim.data.prepare import load_slice
+    from fleetsim.world.charging import place_chargers
+
+    df = load_slice()
+    counts = df[df["split"] == "train"]["PULocationID"].value_counts()
+    demand = np.array([counts.get(int(z), 1) for z in full_day.world.zone_ids])
+    return place_chargers(full_day.world, demand)
 
 
 @pytest.fixture(scope="session")

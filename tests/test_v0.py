@@ -1,7 +1,10 @@
 """v0 correctness: determinism, world-model sanity, and a golden KPI run.
 
-The golden run is the regression guard the whole comparison rests on. It uses a
-truncated day so it stays fast enough to run on every commit.
+Runs against the committed CI fixture so it needs no raw data. The golden run is
+the regression guard the whole comparison rests on -- it is what made two
+invasive performance refactors (matrix indices throughout the hot path, and
+streaming the request heap) provably behaviour-preserving rather than merely
+claimed to be.
 """
 
 from __future__ import annotations
@@ -9,43 +12,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from conftest import BALANCED_FLEET
 from fleetsim import config
-from fleetsim.data.prepare import load_slice
 from fleetsim.policy.greedy import GreedyNearest
-from fleetsim.sim.engine import Simulator, requests_from_frame
-from fleetsim.sim.fleet import FleetState
-from fleetsim.sim.metrics import Metrics, StreamingHistogram
-from fleetsim.world.travel_time import TravelTimeMatrix
-
-GOLDEN_FLEET = 800
-GOLDEN_END = 6 * 3600.0  # first six hours of the day
-
-
-@pytest.fixture(scope="module")
-def world():
-    return TravelTimeMatrix.load()
-
-
-@pytest.fixture(scope="module")
-def day_requests():
-    df = load_slice()
-    day = sorted(df.loc[df["split"] == "holdout", "date"].unique())[0]
-    return [r for r in requests_from_frame(df, day, TravelTimeMatrix.load()) if r.request_time < GOLDEN_END]
-
-
-@pytest.fixture(scope="module")
-def pickup_counts(world):
-    df = load_slice()
-    counts = df[df["split"] == "train"]["PULocationID"].value_counts()
-    return np.array([counts.get(int(z), 1) for z in world.zone_ids])
-
-
-def _run(world, requests, pickup_counts, seed=config.SIM_SEED, fleet=GOLDEN_FLEET):
-    fs = FleetState.seeded_by_demand(fleet, world.zone_ids, pickup_counts, seed)
-    m = Metrics(warmup_until=1800.0, count_until=GOLDEN_END - config.ABANDON_AFTER_SECONDS)
-    sim = Simulator(requests, fs, world, GreedyNearest(), m, config.ABANDON_AFTER_SECONDS)
-    sim.run(GOLDEN_END)
-    return m.summary()
+from fleetsim.sim.metrics import StreamingHistogram
 
 
 # --- world model -----------------------------------------------------------
@@ -88,45 +58,65 @@ def test_histogram_percentiles_track_numpy():
 
 # --- engine ----------------------------------------------------------------
 
-def test_run_is_deterministic(world, day_requests, pickup_counts):
+# Everything a run produces except wall-clock timings, which are not the
+# simulator's output and vary by machine.
+TIMING_KEYS = {"runtime_s", "solve_ms_mean", "solve_ms_max"}
+
+
+def _deterministic(row: dict) -> dict:
+    return {k: v for k, v in row.items() if k not in TIMING_KEYS}
+
+
+def test_run_is_deterministic(peak, sim):
     """Equal-timestamp events must break ties on the sequence counter. Without
     it heapq falls through to comparing payloads and reorders between runs."""
-    a = _run(world, day_requests, pickup_counts)
-    b = _run(world, day_requests, pickup_counts)
-    assert a == b
+    a, _ = sim(peak, GreedyNearest(), BALANCED_FLEET, fresh=True)
+    b, _ = sim(peak, GreedyNearest(), BALANCED_FLEET, fresh=True)
+    assert _deterministic(a) == _deterministic(b)
 
 
-def test_seed_changes_placement_but_not_much_else(world, day_requests, pickup_counts):
-    a = _run(world, day_requests, pickup_counts, seed=1)
-    b = _run(world, day_requests, pickup_counts, seed=2)
-    assert a != b
-    assert a["wait_p50_min"] == pytest.approx(b["wait_p50_min"], abs=1.5)
+def test_seed_changes_placement_but_not_much_else(peak, sim):
+    a, _ = sim(peak, GreedyNearest(), BALANCED_FLEET, seed=1)
+    b, _ = sim(peak, GreedyNearest(), BALANCED_FLEET, seed=2)
+    assert _deterministic(a) != _deterministic(b)
+    assert a["wait_all_p50_min"] == pytest.approx(b["wait_all_p50_min"], abs=1.5)
 
 
-def test_every_counted_request_resolves(world, day_requests, pickup_counts):
+def test_every_counted_request_resolves(peak, sim):
     """served + unserved must equal requests, or configurations with different
     fleet sizes are being compared on different denominators."""
-    s = _run(world, day_requests, pickup_counts)
+    s, _ = sim(peak, GreedyNearest(), BALANCED_FLEET)
     assert s["served"] + s["unserved"] == s["requests"]
 
 
-def test_larger_fleet_is_monotonically_better(world, day_requests, pickup_counts):
-    small = _run(world, day_requests, pickup_counts, fleet=400)
-    large = _run(world, day_requests, pickup_counts, fleet=1600)
+def test_larger_fleet_is_monotonically_better(peak, sim):
+    small, _ = sim(peak, GreedyNearest(), 1500)
+    large, _ = sim(peak, GreedyNearest(), 4000)
     assert large["unserved_pct"] <= small["unserved_pct"]
-    assert large["wait_p50_min"] <= small["wait_p50_min"]
+    assert large["wait_all_p50_min"] <= small["wait_all_p50_min"]
     assert large["utilization_pct"] <= small["utilization_pct"]
 
 
-def test_golden_run_kpis(world, day_requests, pickup_counts):
+def test_golden_run_kpis(peak, sim):
     """Fixed-seed golden run. Tolerances are tight: this exists to catch
     unintended behaviour changes, not to accommodate them."""
-    s = _run(world, day_requests, pickup_counts)
-    assert s["requests"] == 7_551
-    assert s["served"] == 7_441
-    assert s["wait_p50_min"] == pytest.approx(5.71, abs=0.02)
-    assert s["wait_p90_min"] == pytest.approx(13.38, abs=0.02)
-    assert s["wait_p99_min"] == pytest.approx(23.21, abs=0.02)
-    assert s["unserved_pct"] == pytest.approx(1.46, abs=0.02)
-    assert s["deadhead_mi_per_trip"] == pytest.approx(1.455, abs=0.005)
-    assert s["utilization_pct"] == pytest.approx(32.07, abs=0.05)
+    s, _ = sim(peak, GreedyNearest(), BALANCED_FLEET)
+    assert s["requests"] == GOLDEN["requests"]
+    assert s["served"] == GOLDEN["served"]
+    for k, v in GOLDEN.items():
+        if isinstance(v, float):
+            assert s[k] == pytest.approx(v, abs=0.02), k
+
+
+# Measured against the committed fixture at BALANCED_FLEET. Any change here is
+# a behaviour change and should be explained, not re-baselined casually.
+GOLDEN = {
+    "requests": 11_114,
+    "served": 10_906,
+    "unserved_pct": 1.87,
+    "wait_all_p50_min": 10.46,
+    "wait_all_p90_min": 19.46,
+    "wait_all_p99_min": 31.21,
+    "deadhead_mi_per_trip": 1.402,
+    "utilization_pct": 51.00,
+}

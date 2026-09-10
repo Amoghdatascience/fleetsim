@@ -306,10 +306,15 @@ zone resolution is the opposite case.
 Two tiers, because the suite has to gate every commit and also has to defend the
 numbers in this README.
 
-| | tests | time | scenario |
-|---|---|---|---|
-| **fast** (default) | 22 | 11 s | 3-hour window over the morning peak |
-| **slow** (`--slow`) | 30 | 63 s | full simulated days |
+| | tests | time | input | needs raw data |
+|---|---|---|---|---|
+| **fast** (default) | 22 | 8 s | committed fixture, 20k requests | no |
+| **slow** (`--slow`) | 30 | 65 s | full simulated days | yes |
+
+The fast tier runs against a **committed 348 KB fixture** -- 20,000 requests over
+the morning peak, stored as two `.npz` files -- so it needs no raw data and runs
+anywhere, CI included. The slow tier needs the 462 MB development slice and
+skips automatically when it is absent.
 
 The fast tier guards *structure* -- the invariants that break silently. Three of
 them exist because a cost term turned out to be provably inert:
@@ -335,6 +340,34 @@ at 08:00.
 
 Identical configurations are memoised across tests; `JointCharging` at fleet
 5000 was being re-simulated five separate times.
+
+## Continuous integration
+
+Every push runs the fast tier and a regression benchmark
+([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Both run on the
+committed fixture, so CI never touches the 462 MB TLC parquet.
+
+The benchmark measures eight configurations spanning greedy, batched,
+repositioning and charging, and gates them by category:
+
+| measure | gate | why |
+|---|---|---|
+| event counts, heap high-water, KPIs | **exact** | deterministic given a fixed seed and the fixture; any change is a real behaviour change |
+| peak memory | **+15%** | far more stable than wall clock, and it is what actually killed long runs |
+| runtime | **3x**, reported otherwise | shared runners vary 20-30% between identical runs |
+
+**Runtime is deliberately not gated tightly.** A wall-clock threshold on a noisy
+runner produces false failures until somebody disables it, and a disabled gate is
+worse than a loose one. Nothing is lost by this: the 281-million-lookup problem
+that cost 13x runtime would have been invisible to a timing gate on a shared
+runner, and obvious in the event and memory counters. The heap high-water mark
+is there for the same reason -- pre-loading two entries per request put it at
+2.8 M on an 8-day run, which no timing threshold would have caught either.
+
+```bash
+uv run python scripts/15_benchmark.py           # compare against the baseline
+uv run python scripts/15_benchmark.py --update  # re-record it, deliberately
+```
 
 ## Performance
 
@@ -420,8 +453,10 @@ uv run python scripts/13_policy4.py         # charging, naive vs joint solve
 uv run python scripts/10_profile.py --policy greedy --tag after
 uv run python scripts/11_memory.py --tag after   # peak RSS vs fleet x days
 uv run python scripts/12_perf_figure.py     # before/after chart
-uv run pytest -q                            # fast tier, 22 tests, ~11s
-uv run pytest -q --slow                     # all 30, ~63s
+uv run pytest -q                            # fast tier, 22 tests, ~8s, no raw data
+uv run pytest -q --slow                     # all 30, ~65s, needs the slice
+uv run python scripts/15_benchmark.py       # regression gate, ~10s
+uv run python scripts/14_make_ci_fixture.py # rebuild the committed fixture
 ```
 
 ## Layout

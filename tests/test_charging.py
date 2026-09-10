@@ -9,7 +9,9 @@ from fleetsim import config
 from fleetsim.policy.batched import BatchedAssignment
 from fleetsim.policy.charging import JointCharging, NaiveThresholdCharging
 
-FAST_FLEET = 6000
+from conftest import BALANCED_FLEET
+
+FAST_FLEET = BALANCED_FLEET
 SLOW_FLEET = 5000
 
 
@@ -67,36 +69,36 @@ def test_no_vehicle_runs_flat_with_a_charging_policy(peak, sim, net, depleted_so
 
 
 @pytest.mark.slow
-def test_without_a_charging_policy_vehicles_strand(full_day, sim, net):
+def test_without_a_charging_policy_vehicles_strand(full_day, sim, real_net):
     """The control. Batteries deplete, vehicles fall below the dispatch
     reserve, and demand goes unserved even at a fleet size that otherwise
     serves everything. Needs a full day: over three hours a normally-charged
     fleet barely depletes."""
-    plain, _ = sim(full_day, BatchedAssignment(30, 0.0), SLOW_FLEET, charging=net)
-    charged, _ = sim(full_day, NaiveThresholdCharging(net, 30, 0.0), SLOW_FLEET,
-                     charging=net)
+    plain, _ = sim(full_day, BatchedAssignment(30, 0.0), SLOW_FLEET, charging=real_net)
+    charged, _ = sim(full_day, NaiveThresholdCharging(real_net, 30, 0.0), SLOW_FLEET,
+                     charging=real_net)
     assert plain["unserved_pct"] > 4.0
     assert charged["unserved_pct"] < 0.5
 
 
 @pytest.mark.slow
-def test_joint_solve_drives_fewer_empty_miles_than_the_threshold(full_day, sim, net):
+def test_joint_solve_drives_fewer_empty_miles_than_the_threshold(full_day, sim, real_net):
     """The README's headline comparison. Only holds in the steady state a full
     day produces: seeded from a depleted fleet, both policies charge everything
     at once and the ordering does not hold."""
-    naive, _ = sim(full_day, NaiveThresholdCharging(net, 30, 0.0), SLOW_FLEET,
-                   charging=net)
-    joint, _ = sim(full_day, JointCharging(net, 30, 0.0), SLOW_FLEET, charging=net)
+    naive, _ = sim(full_day, NaiveThresholdCharging(real_net, 30, 0.0), SLOW_FLEET,
+                   charging=real_net)
+    joint, _ = sim(full_day, JointCharging(real_net, 30, 0.0), SLOW_FLEET, charging=real_net)
     assert joint["empty_mi_per_trip"] < naive["empty_mi_per_trip"]
     assert joint["unserved_pct"] <= naive["unserved_pct"] + 0.01
 
 
 @pytest.mark.slow
-def test_joint_solve_charges_earlier_but_closer(full_day, sim, net):
-    naive_r, naive = sim(full_day, NaiveThresholdCharging(net, 30, 0.0),
-                         SLOW_FLEET, charging=net)
-    joint_r, joint = sim(full_day, JointCharging(net, 30, 0.0), SLOW_FLEET,
-                         charging=net)
+def test_joint_solve_charges_earlier_but_closer(full_day, sim, real_net):
+    naive_r, naive = sim(full_day, NaiveThresholdCharging(real_net, 30, 0.0),
+                         SLOW_FLEET, charging=real_net)
+    joint_r, joint = sim(full_day, JointCharging(real_net, 30, 0.0), SLOW_FLEET,
+                         charging=real_net)
     assert np.mean(joint.soc_at_charge) > np.mean(naive.soc_at_charge)
     assert joint_r["charge_sessions"] > naive_r["charge_sessions"]
     assert joint_r["charge_deadhead_miles"] < naive_r["charge_deadhead_miles"]
