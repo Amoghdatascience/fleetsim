@@ -341,6 +341,36 @@ at 08:00.
 Identical configurations are memoised across tests; `JointCharging` at fleet
 5000 was being re-simulated five separate times.
 
+## Exploratory analysis
+
+[`notebooks/eda.ipynb`](notebooks/eda.ipynb) — executed, with outputs, so it
+reads without running anything. It is organised around which questions this data
+can answer rather than what it looks like, because three of the answers set hard
+limits on every simulator result:
+
+- **Zone quantisation is the binding constraint.** A vehicle already in the
+  requesting zone is 6.3 minutes away in the model; the cheapest tenth of moves
+  from anywhere else is 11.1 minutes and the median is 21.2. There is no
+  gradient in between, so once a car is in the right zone there is nothing
+  further to win. This is why the headline gains are 5-15% and not 50%, why
+  repositioning has almost nothing to correct, and why a perfect forecast
+  changes nothing.
+- **Lyft reports `on_scene_datetime` on 0% of trips, Uber on 100%.** Dropping
+  nulls as a quality filter silently removes 24% of demand.
+- **A per-cell median explains 66% of duration variance.** The remaining third
+  is within-cell and irreducible, which is where the simulator's known
+  under-dispersion comes from.
+
+It also validates the train/holdout split rather than assuming it: the holdout
+week matches on shape (trip distance KS 0.003, pickup-zone total variation
+0.021) but runs **6% lighter in volume** — correct for validating a
+distributional model, wrong for fitting an absolute demand forecast, which is
+why repositioning allocates by proportional share.
+
+Statistics are reported as **KS statistics and Wasserstein distances, never
+p-values**: at n = 834,563 any trivial difference gives p ~ 0, so a significance
+test rejects everything and says nothing.
+
 ## The Go dispatch service
 
 Python owns the offline simulator and the analysis. Go owns the online
@@ -525,6 +555,8 @@ uv run pytest -q                            # fast tier, 22 tests, ~8s, no raw d
 uv run pytest -q --slow                     # all 30, ~65s, needs the slice
 uv run python scripts/15_benchmark.py       # regression gate, ~10s
 uv run python scripts/14_make_ci_fixture.py # rebuild the committed fixture
+uv run python scripts/18_build_eda.py       # regenerate the EDA notebook
+uv run jupyter nbconvert --to notebook --execute --inplace notebooks/eda.ipynb
 ```
 
 ## Layout
