@@ -1,0 +1,10 @@
+# The executed EDA notebook is ~490 KB, most of it base64 PNG output. Left to
+# itself, linguist weighs that against the source and labels the repository
+# "Jupyter Notebook" -- a discrete-event simulator and an OR service reported as
+# a notebook project. Marking it documentation keeps it rendered and in the repo
+# while excluding it from language statistics.
+notebooks/*.ipynb linguist-documentation
+
+# Committed results: the raw numbers behind the README tables, not source.
+data/artifacts/*.csv linguist-generated
+benchmarks/baseline.json linguist-generated
