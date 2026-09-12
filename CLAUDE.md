@@ -1,4 +1,18 @@
-# Fleet Simulation & Dispatch
+# Fleet Simulation & Dispatch -- design brief
+
+> **What this file is.** The design brief for this project, written before any
+> of it was built: the scope, the architecture, the policy ladder, and explicit
+> predictions about where the performance problems would be. It is preserved
+> essentially unedited, so that `README.md` can cite it at the several points
+> where it turned out to be wrong -- most sharply on the hot path, which it
+> predicted would be the assignment solve and which profiling showed to be
+> zone-ID translation in the nearest-vehicle search.
+>
+> The one section that grew during the build is *Data gotchas*, which is a log
+> of things learned the hard way and kept so they are not rediscovered.
+>
+> (It is named `CLAUDE.md` because that is the filename Claude Code reads as
+> project context. Nothing in here depends on that.)
 
 Discrete-event simulator for a ride-hailing / robotaxi fleet, with dispatch
 policy as a pluggable interface. Replays real NYC demand and compares

@@ -50,9 +50,9 @@ That single fact accounts for the shape of all four results:
   because at this resolution costs tie constantly.
 
 None of that is a defect in the optimisation. It is the resolution limit of
-zone-level data, quantified. The TLC dropped latitude and longitude in 2017; the
-project spec noted that leaves no spatial index to build, and this is what that
-absence costs, in minutes.
+zone-level data, quantified. The TLC dropped latitude and longitude in 2017;
+the design brief ([`CLAUDE.md`](CLAUDE.md)) noted that leaves no spatial index to
+build, and this is what that absence costs, in minutes.
 
 ## Why these numbers can be trusted
 
@@ -78,6 +78,12 @@ how it was measured. Six things guard against that:
 - **The Go dispatcher and the Python one agree on the objective exactly.** Their
   20% disagreement on individual dispatches is measured and bounded, not assumed
   away.
+- **The design brief was written before any of this was measured.**
+  [`CLAUDE.md`](CLAUDE.md) holds the original scope, architecture and explicit
+  predictions, preserved unedited. It is cited below at each point where it
+  turned out to be wrong -- notably on which code would be slow, where it
+  predicted the assignment solve and the profile found zone-ID translation in
+  the nearest-vehicle search.
 
 Where a result is negative -- repositioning, the oracle forecast, the latency
 budget -- it is reported as negative.
@@ -120,7 +126,7 @@ input moves between runs.
 
 Operator mix is 76.5% Uber / 23.5% Lyft. All operators contribute demand and
 trip durations; only Uber rows carry observed rider wait, because Lyft does not
-report `on_scene_datetime`. See the data gotchas in `CLAUDE.md`.
+report `on_scene_datetime`. See the data gotchas in [`CLAUDE.md`](CLAUDE.md).
 
 ## Travel-time matrix
 
@@ -419,12 +425,12 @@ availability is not binding, it is strictly better.
 
 ## Performance
 
-Profiled after policy 2, as the spec requires. Raw `cProfile` output for both
+Profiled after policy 2, as the design brief requires. Raw `cProfile` output for both
 policies before and after is committed under `profiles/`.
 
 ### Time: 281 million dictionary lookups
 
-The profile contradicted the spec's own prediction. `CLAUDE.md` expected the
+The profile contradicted the brief's own prediction. [`CLAUDE.md`](CLAUDE.md) expected the
 hot paths to be "the assignment solve and per-event object overhead", and
 explicitly ruled out nearest-vehicle search. In fact:
 
@@ -494,7 +500,7 @@ the real production split, and it makes a claim testable that is usually only
 assumed -- that the deployed policy and the one every published number came from
 are actually the same policy.
 
-`CLAUDE.md` rules out a Go rewrite, and it is right to. This is not one: nothing
+The design brief rules out a Go rewrite, and it is right to. This is not one: nothing
 is reimplemented for speed. The service exists because a dispatcher is a
 long-running online component with a different lifecycle from a batch
 simulation, and giving it a real boundary is what makes parity checkable.
@@ -533,7 +539,7 @@ KPI drift measured so it is known to be small enough not to move any conclusion.
 **The Go solver is 2.6x slower than scipy's**, on problems up to 447 requests x
 2,431 vehicles. scipy's `linear_sum_assignment` is a heavily optimised C
 implementation with column-reduction preprocessing; `dispatchd` runs a
-straightforward Jonker-Volgenant port. This is direct evidence for the spec's
+straightforward Jonker-Volgenant port. This is direct evidence for the brief's
 own position: rewriting a hot numerical kernel in Go does not make it faster,
 and the case for Go here is architectural, not performance.
 
