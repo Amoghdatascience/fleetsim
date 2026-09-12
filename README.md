@@ -1,25 +1,105 @@
 # Fleet Simulation & Dispatch
 
+Discrete-event simulator for a robotaxi fleet, replaying 3.3M real NYC trips.
+Four dispatch policies behind one interface, compared on byte-identical inputs,
+with the online dispatcher implemented separately in Go and checked against the
+Python one.
+
 **The question:** how much rider wait can batched min-cost assignment buy over
-greedy nearest-vehicle dispatch, at what cost in deadhead miles — and which
-points on that frontier are actually deployable once the assignment solve has
-to finish inside its own batching window?
+greedy nearest-vehicle dispatch, at what cost in deadhead miles -- and which
+points on that frontier survive contact with the constraints of the data?
 
-Discrete-event simulator for a robotaxi fleet, replaying real NYC demand.
-Dispatch policy is a pluggable interface so policies can be compared on
-identical inputs.
+## Results
 
-## Status
+Manhattan weekday, 150,187 requests, fleet 3000. Each rung is measured against
+the one below it, on identical demand.
 
-| Layer | State |
-|---|---|
-| 1. Request stream | built |
-| 2. World model (travel-time matrix) | built, validated on holdout |
-| 3. Fleet state | built |
-| 4. Event loop | built |
-| 5. Dispatch policy | all four rungs built |
-| 6. Metrics | built, streaming |
-| 7. Experiment harness | built, 2-D sweep |
+| policy | against the rung below | verdict |
+|---|---|---|
+| **1.** greedy nearest-vehicle | -- | baseline; 2.4x worse than the real operator, as it should be |
+| **2.** batched min-cost assignment | wait **-5.3%**, deadhead **-8.2%**, unserved -2.6% | wins on every KPI at once |
+| **3.** repositioning | wait -8.0%, empty miles **+87%** | a bad trade, and that is the finding |
+| **4.** charging in the same solve | empty miles **-2.2%** at identical service | wins; charges 48% more often but 2.6x closer |
+
+![frontier](figures/frontier.png)
+
+Batching's deadhead win holds at **every** fleet size from 2000 to 5000, by 2.4%
+to 14.9%, largest near saturation where greedy is worst. Beyond a 30-second
+window it stops being a free win and becomes a real trade: deadhead keeps
+falling to 0.845 mi/trip while wait climbs past greedy's.
+
+## The ceiling that explains every number above
+
+**A vehicle already in the requesting zone is 6.3 minutes away in the model. The
+cheapest tenth of moves from anywhere else is 11.1 minutes; the median is 21.2.**
+
+There is no gradient in between. Spatial optimisation is a search for cheaper
+pickups, and at zone resolution the search space is nearly discrete -- either
+the vehicle is in the right zone or it is roughly twice as far away. The
+dispatcher already achieves the former for **52% of pickups**, and past that
+there is nothing left to win.
+
+That single fact accounts for the shape of all four results:
+
+- batched assignment gains 5-15% rather than 50%;
+- repositioning has almost nothing to correct, and pays ~11% more empty miles
+  per 1% of wait it removes;
+- a forecast with perfect knowledge of future demand performs **no better** than
+  a historical mean, because prediction was never the bottleneck;
+- and two provably optimal solvers disagree on 20% of individual dispatches,
+  because at this resolution costs tie constantly.
+
+None of that is a defect in the optimisation. It is the resolution limit of
+zone-level data, quantified. The TLC dropped latitude and longitude in 2017; the
+project spec noted that leaves no spatial index to build, and this is what that
+absence costs, in minutes.
+
+## Why these numbers can be trusted
+
+The failure mode for a project like this is a number that looks good because of
+how it was measured. Six things guard against that:
+
+- **The world model is validated on held-out data** it never saw: 2.69 min
+  median error against 5.42 for the best baseline. The holdout week is itself
+  checked for representativeness rather than assumed -- it matches on shape and
+  runs 6% lighter in volume.
+- **Wait is measured over all requests**, counting abandoned riders at the wait
+  they gave up on. Served-only wait is survivor bias: a policy that abandons more
+  riders scores better because the riders it failed are missing from its own
+  statistic.
+- **Repositioning and charging report total empty miles**, not pickup deadhead.
+  Both look like free wins on the obvious metric and are not.
+- **Three cost terms turned out to be provably inert** in the regime first tested
+  -- lambda, the charging urgency, and the repositioning reachability cap. Each
+  was found, explained, and pinned by a regression test. One had already produced
+  a published number that needed correcting.
+- **A fixed-seed golden run** made two invasive performance refactors provably
+  behaviour-preserving rather than merely claimed to be.
+- **The Go dispatcher and the Python one agree on the objective exactly.** Their
+  20% disagreement on individual dispatches is measured and bounded, not assumed
+  away.
+
+Where a result is negative -- repositioning, the oracle forecast, the latency
+budget -- it is reported as negative.
+
+## Architecture
+
+Each layer knows only about the one below it, which is what makes the policy
+swappable and the comparison meaningful.
+
+| | layer | what it is |
+|---|---|---|
+| 7 | experiment harness | sweeps policy x window x lambda x fleet; one run is one data point |
+| 6 | metrics | streaming aggregation, constant memory in event count |
+| 5 | **dispatch policy** | the only swappable part: greedy, batched, +repositioning, +charging |
+| 4 | event loop | heap and clock. Makes no decisions -- every choice is delegated upward |
+| 3 | fleet state | zone, status, charge, in parallel NumPy arrays |
+| 2 | world model | `M[origin][destination][hour]`, 67 x 67 x 24. Every ETA is a lookup here |
+| 1 | request stream | 3.3M real trips, cached to a fixed file with a content hash |
+
+The engine makes no dispatch decisions at all. That separation is the reason
+four policies can run over byte-identical inputs with the difference
+attributable to the policy rather than to anything else.
 
 ## Data
 
@@ -281,191 +361,61 @@ idle capacity to correct and repositioning is inert. Evaluating it there
 measures the regime, not the policy -- the same trap as lambda in an
 oversupplied fleet.
 
-## The ceiling that bounds all of this
+## Policy 4: charging
 
-**52% of pickups already have the vehicle in the requesting zone**, and the
-achieved median pickup ETA (7.7 min) sits just above the floor that zone
-quantisation imposes (6.3 min, the median same-zone travel time).
+Vehicles carry 250 miles of range, depleting with every mile driven -- revenue,
+pickup deadhead and repositioning alike. 120 chargers sit at 10 sites, placed by
+greedy k-median over the travel-time matrix so each site minimises the
+demand-weighted time to reach a charger (8.8 min on average). Siting is itself
+an optimisation; hand-picking the busiest zones would put chargers exactly where
+vehicles are most valuable and quietly flatter the policy.
 
-For more than half of all trips the optimiser has already placed a vehicle in
-the correct zone and the world model still charges it six minutes, because that
-is the finest spatial resolution the data can express. This is the quantified
-cost of the constraint noted at the very top of `CLAUDE.md` -- no lat/lon since
-2017 -- and it bounds everything above it:
+Two ways to decide when to plug in: a naive state-of-charge threshold, and the
+spec's idea -- a charging slot as another row in the same min-cost matrix as the
+rider requests.
 
-- it is why batching's gains are 5-15% rather than 50%,
-- it is why repositioning has almost nothing to correct,
-- and it is why a perfect forecast changes nothing.
+**The control matters here.** With no charging policy at all, batteries deplete,
+vehicles fall below the dispatch reserve and 4-12% of demand goes unserved at
+fleet sizes that would otherwise serve everything.
 
-Repositioning is the kind of policy that pays in a sprawling, low-density
-service area where the nearest vehicle may be twenty minutes away. Manhattan at
-zone resolution is the opposite case.
+At fleet 5000:
 
-## Tests
-
-Two tiers, because the suite has to gate every commit and also has to defend the
-numbers in this README.
-
-| | tests | time | input | needs raw data |
-|---|---|---|---|---|
-| **fast** (default) | 27 | 9 s | committed fixture, 20k requests | no |
-| **slow** (`--slow`) | 35 | 66 s | full simulated days | yes |
-
-The fast tier runs against a **committed 348 KB fixture** -- 20,000 requests over
-the morning peak, stored as two `.npz` files -- so it needs no raw data and runs
-anywhere, CI included. The slow tier needs the 462 MB development slice and
-skips automatically when it is absent.
-
-The fast tier guards *structure* -- the invariants that break silently. Three of
-them exist because a cost term turned out to be provably inert:
-
-- **lambda is a no-op when idle vehicles outnumber requests.** It varies only by
-  row, and a per-row constant cannot change an assignment where every row is
-  matched. Found by sweeping midnight-to-6am and getting byte-identical rows.
-- **charging urgency is a no-op without an explicit idle alternative.**
-  `linear_sum_assignment` matches `min(rows, cols)`, so every charger filled
-  every tick regardless of cost.
-- **repositioning is a no-op when nothing is reachable.** A 600 s cap sits below
-  the median inter-zone time at peak, so the policy had nowhere to go.
-
-The slow tier holds the headline claims, several of which only develop over a
-full day: batteries deplete and idle capacity accumulates on that timescale, and
-a three-hour run seeded from a depleted fleet charges everything at once, which
-reverses the naive-vs-joint ordering.
-
-**The window start is load-bearing.** Truncating from midnight lands in the
-demand trough where supply is loose -- exactly where lambda and charging urgency
-are inert. A short scenario taken from there tests neither. The fast tier starts
-at 08:00.
-
-Identical configurations are memoised across tests; `JointCharging` at fleet
-5000 was being re-simulated five separate times.
-
-## Exploratory analysis
-
-[`notebooks/eda.ipynb`](notebooks/eda.ipynb) — executed, with outputs, so it
-reads without running anything. It is organised around which questions this data
-can answer rather than what it looks like, because three of the answers set hard
-limits on every simulator result:
-
-- **Zone quantisation is the binding constraint.** A vehicle already in the
-  requesting zone is 6.3 minutes away in the model; the cheapest tenth of moves
-  from anywhere else is 11.1 minutes and the median is 21.2. There is no
-  gradient in between, so once a car is in the right zone there is nothing
-  further to win. This is why the headline gains are 5-15% and not 50%, why
-  repositioning has almost nothing to correct, and why a perfect forecast
-  changes nothing.
-- **Lyft reports `on_scene_datetime` on 0% of trips, Uber on 100%.** Dropping
-  nulls as a quality filter silently removes 24% of demand.
-- **A per-cell median explains 66% of duration variance.** The remaining third
-  is within-cell and irreducible, which is where the simulator's known
-  under-dispersion comes from.
-
-It also validates the train/holdout split rather than assuming it: the holdout
-week matches on shape (trip distance KS 0.003, pickup-zone total variation
-0.021) but runs **6% lighter in volume** — correct for validating a
-distributional model, wrong for fitting an absolute demand forecast, which is
-why repositioning allocates by proportional share.
-
-Statistics are reported as **KS statistics and Wasserstein distances, never
-p-values**: at n = 834,563 any trivial difference gives p ~ 0, so a significance
-test rejects everything and says nothing.
-
-## The Go dispatch service
-
-Python owns the offline simulator and the analysis. Go owns the online
-dispatcher: [`dispatchd`](dispatchd) serves the same batched min-cost assignment
-over HTTP, and the simulator can be driven by it instead of by scipy. That is
-the real production split, and it makes a claim testable that is usually only
-assumed -- that the deployed policy and the one every published number came from
-are actually the same policy.
-
-`CLAUDE.md` rules out a Go rewrite, and it is right to. This is not one: nothing
-is reimplemented for speed. The service exists because a dispatcher is a
-long-running online component with a different lifecycle from a batch
-simulation, and giving it a real boundary is what makes parity checkable.
-
-### Parity: the objective, not the dispatches
-
-Thirty real solve inputs were captured from a simulation and replayed through
-both implementations.
-
-| | result |
-|---|---|
-| total cost, Go vs scipy | **identical on 30/30 solves**, max delta `0` |
-| individual pairings differing | **20.2%** (409 of 2,023) |
-| simulator KPIs, end to end | p50 wait 0.00%, deadhead -0.51%, unserved -3.89% |
-
-Both solvers are provably optimal and agree on the objective to the last bit,
-while disagreeing on a fifth of individual dispatches. That is not a bug: zone
-quantisation makes costs tie constantly, many assignments are exactly tied, and
-the two implementations break those ties differently.
-
-**This is the useful result.** A parity test asserting identical assignments
-would fail forever for no real reason. One asserting only equal total cost would
-pass while the two paths dispatched different vehicles all day. Both properties
-are pinned, with divergence bounded rather than forbidden, and the end-to-end
-KPI drift measured so it is known to be small enough not to move any conclusion.
-
-### Latency, including the part that is not the algorithm
-
-| | per solve |
-|---|---|
-| scipy, in-process | 0.18 ms |
-| Go solver alone | 0.46 ms |
-| Go round trip | 0.81 ms |
-| JSON + HTTP overhead | 0.35 ms (43% of round trip) |
-
-**The Go solver is 2.6x slower than scipy's**, on problems up to 447 requests x
-2,431 vehicles. scipy's `linear_sum_assignment` is a heavily optimised C
-implementation with column-reduction preprocessing; `dispatchd` runs a
-straightforward Jonker-Volgenant port. This is direct evidence for the spec's
-own position: rewriting a hot numerical kernel in Go does not make it faster,
-and the case for Go here is architectural, not performance.
-
-The transport costs more than the solve is saved by anything. gRPC would cut
-most of that 0.35 ms and is what a production dispatcher would use; JSON was
-chosen because protoc and generated stubs on both sides are machinery rather
-than substance here. The cost is measured and reported rather than hidden.
-
-Even so, the whole round trip is 0.81 ms against a 30-second batching window --
-the latency budget has about four orders of magnitude of headroom at this scale.
-
-```bash
-cd dispatchd && go test ./... && go build -o dispatchd .
-uv run python scripts/17_export_matrix.py     # writes travel_time.bin
-./dispatchd/dispatchd --addr 127.0.0.1:8081 & # then:
-uv run python scripts/16_parity.py
-```
-
-## Continuous integration
-
-Every push builds and tests the Go service, then runs the fast tier and a
-regression benchmark
-([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Both run on the
-committed fixture, so CI never touches the 462 MB TLC parquet.
-
-The benchmark measures eight configurations spanning greedy, batched,
-repositioning and charging, and gates them by category:
-
-| measure | gate | why |
+| | naive threshold | joint min-cost |
 |---|---|---|
-| event counts, heap high-water, KPIs | **exact** | deterministic given a fixed seed and the fixture; any change is a real behaviour change |
-| peak memory | **+15%** | far more stable than wall clock, and it is what actually killed long runs |
-| runtime | **3x**, reported otherwise | shared runners vary 20-30% between identical runs |
+| unserved | 0.00% | 0.00% |
+| rider wait p50 | 7.29 min | 7.29 min |
+| empty miles per trip | 0.941 | **0.920** |
+| charging sessions | 2,007 | 2,969 |
+| **deadhead per session** | **2.65 mi** | **1.01 mi** |
+| total deadhead to chargers | 5,312 mi | **2,992 mi** |
+| state of charge at plug-in | 10 / 17 / 20% | 25 / 28 / 30% |
 
-**Runtime is deliberately not gated tightly.** A wall-clock threshold on a noisy
-runner produces false failures until somebody disables it, and a disabled gate is
-worse than a loose one. Nothing is lost by this: the 281-million-lookup problem
-that cost 13x runtime would have been invisible to a timing gate on a shared
-runner, and obvious in the event and memory counters. The heap high-water mark
-is there for the same reason -- pre-loading two entries per request put it at
-2.8 M on an 8-day run, which no timing threshold would have caught either.
+![charging](figures/policy4_charging.png)
 
-```bash
-uv run python scripts/15_benchmark.py           # compare against the baseline
-uv run python scripts/15_benchmark.py --update  # re-record it, deliberately
-```
+The joint solve charges **48% more often but 2.6x closer**, cutting total
+deadhead-to-charger by 44%. A fixed threshold fires wherever the vehicle happens
+to be at 20%; the joint solve takes a charger while one is near, even at 28%,
+because at that moment it is cheap. The bottom-left panel shows it directly --
+the rule spikes at its threshold, the solve sits in a band where charging
+happens to be convenient.
+
+### The opportunity cost is priced by the solve, not by a constant
+
+The urgency term says only how much a *particular vehicle* wants to charge. It
+says nothing about whether the fleet can spare it, and it does not need to: if a
+vehicle is the only one near waiting riders, sending it to a charger forces
+those riders onto worse vehicles, which raises the objective, and the solver
+declines. **Measured shadow price: 24 s of rider ETA per charging assignment**
+(p90 63 s), sampled by re-solving without the charging rows. Small precisely
+because the solver only ever charges vehicles nobody is competing for.
+
+### The honest cost
+
+Charging earlier takes vehicles offline sooner, and where supply is tight that
+shows: at fleet 3500 and 4000 the joint solve leaves slightly *more* demand
+unserved than the threshold (4.08% vs 3.48%, 1.23% vs 0.83%) while still driving
+fewer empty miles. It is a trade, not a free win. At fleet 5000 and above, where
+availability is not binding, it is strictly better.
 
 ## Performance
 
@@ -534,6 +484,172 @@ one interesting axis.
 unchanged across both refactors.** That is what the golden run is for: it makes
 a pure performance change provably behaviour-preserving instead of merely
 claimed to be.
+
+## The Go dispatch service
+
+Python owns the offline simulator and the analysis. Go owns the online
+dispatcher: [`dispatchd`](dispatchd) serves the same batched min-cost assignment
+over HTTP, and the simulator can be driven by it instead of by scipy. That is
+the real production split, and it makes a claim testable that is usually only
+assumed -- that the deployed policy and the one every published number came from
+are actually the same policy.
+
+`CLAUDE.md` rules out a Go rewrite, and it is right to. This is not one: nothing
+is reimplemented for speed. The service exists because a dispatcher is a
+long-running online component with a different lifecycle from a batch
+simulation, and giving it a real boundary is what makes parity checkable.
+
+### Parity: the objective, not the dispatches
+
+Thirty real solve inputs were captured from a simulation and replayed through
+both implementations.
+
+| | result |
+|---|---|
+| total cost, Go vs scipy | **identical on 30/30 solves**, max delta `0` |
+| individual pairings differing | **20.2%** (409 of 2,023) |
+| simulator KPIs, end to end | p50 wait 0.00%, deadhead -0.51%, unserved -3.89% |
+
+Both solvers are provably optimal and agree on the objective to the last bit,
+while disagreeing on a fifth of individual dispatches. That is not a bug: zone
+quantisation makes costs tie constantly, many assignments are exactly tied, and
+the two implementations break those ties differently.
+
+**This is the useful result.** A parity test asserting identical assignments
+would fail forever for no real reason. One asserting only equal total cost would
+pass while the two paths dispatched different vehicles all day. Both properties
+are pinned, with divergence bounded rather than forbidden, and the end-to-end
+KPI drift measured so it is known to be small enough not to move any conclusion.
+
+### Latency, including the part that is not the algorithm
+
+| | per solve |
+|---|---|
+| scipy, in-process | 0.18 ms |
+| Go solver alone | 0.46 ms |
+| Go round trip | 0.81 ms |
+| JSON + HTTP overhead | 0.35 ms (43% of round trip) |
+
+**The Go solver is 2.6x slower than scipy's**, on problems up to 447 requests x
+2,431 vehicles. scipy's `linear_sum_assignment` is a heavily optimised C
+implementation with column-reduction preprocessing; `dispatchd` runs a
+straightforward Jonker-Volgenant port. This is direct evidence for the spec's
+own position: rewriting a hot numerical kernel in Go does not make it faster,
+and the case for Go here is architectural, not performance.
+
+The transport costs more than the solve is saved by anything. gRPC would cut
+most of that 0.35 ms and is what a production dispatcher would use; JSON was
+chosen because protoc and generated stubs on both sides are machinery rather
+than substance here. The cost is measured and reported rather than hidden.
+
+Even so, the whole round trip is 0.81 ms against a 30-second batching window --
+the latency budget has about four orders of magnitude of headroom at this scale.
+
+```bash
+cd dispatchd && go test ./... && go build -o dispatchd .
+uv run python scripts/17_export_matrix.py     # writes travel_time.bin
+./dispatchd/dispatchd --addr 127.0.0.1:8081 & # then:
+uv run python scripts/16_parity.py
+```
+
+## Exploratory analysis
+
+[`notebooks/eda.ipynb`](notebooks/eda.ipynb) — executed, with outputs, so it
+reads without running anything. It is organised around which questions this data
+can answer rather than what it looks like, because three of the answers set hard
+limits on every simulator result:
+
+- **Zone quantisation is the binding constraint.** A vehicle already in the
+  requesting zone is 6.3 minutes away in the model; the cheapest tenth of moves
+  from anywhere else is 11.1 minutes and the median is 21.2. There is no
+  gradient in between, so once a car is in the right zone there is nothing
+  further to win. This is why the headline gains are 5-15% and not 50%, why
+  repositioning has almost nothing to correct, and why a perfect forecast
+  changes nothing.
+- **Lyft reports `on_scene_datetime` on 0% of trips, Uber on 100%.** Dropping
+  nulls as a quality filter silently removes 24% of demand.
+- **A per-cell median explains 66% of duration variance.** The remaining third
+  is within-cell and irreducible, which is where the simulator's known
+  under-dispersion comes from.
+
+It also validates the train/holdout split rather than assuming it: the holdout
+week matches on shape (trip distance KS 0.003, pickup-zone total variation
+0.021) but runs **6% lighter in volume** — correct for validating a
+distributional model, wrong for fitting an absolute demand forecast, which is
+why repositioning allocates by proportional share.
+
+Statistics are reported as **KS statistics and Wasserstein distances, never
+p-values**: at n = 834,563 any trivial difference gives p ~ 0, so a significance
+test rejects everything and says nothing.
+
+## Tests
+
+Two tiers, because the suite has to gate every commit and also has to defend the
+numbers in this README.
+
+| | tests | time | input | needs raw data |
+|---|---|---|---|---|
+| **fast** (default) | 27 | 9 s | committed fixture, 20k requests | no |
+| **slow** (`--slow`) | 35 | 66 s | full simulated days | yes |
+
+The fast tier runs against a **committed 348 KB fixture** -- 20,000 requests over
+the morning peak, stored as two `.npz` files -- so it needs no raw data and runs
+anywhere, CI included. The slow tier needs the 462 MB development slice and
+skips automatically when it is absent.
+
+The fast tier guards *structure* -- the invariants that break silently. Three of
+them exist because a cost term turned out to be provably inert:
+
+- **lambda is a no-op when idle vehicles outnumber requests.** It varies only by
+  row, and a per-row constant cannot change an assignment where every row is
+  matched. Found by sweeping midnight-to-6am and getting byte-identical rows.
+- **charging urgency is a no-op without an explicit idle alternative.**
+  `linear_sum_assignment` matches `min(rows, cols)`, so every charger filled
+  every tick regardless of cost.
+- **repositioning is a no-op when nothing is reachable.** A 600 s cap sits below
+  the median inter-zone time at peak, so the policy had nowhere to go.
+
+The slow tier holds the headline claims, several of which only develop over a
+full day: batteries deplete and idle capacity accumulates on that timescale, and
+a three-hour run seeded from a depleted fleet charges everything at once, which
+reverses the naive-vs-joint ordering.
+
+**The window start is load-bearing.** Truncating from midnight lands in the
+demand trough where supply is loose -- exactly where lambda and charging urgency
+are inert. A short scenario taken from there tests neither. The fast tier starts
+at 08:00.
+
+Identical configurations are memoised across tests; `JointCharging` at fleet
+5000 was being re-simulated five separate times.
+
+## Continuous integration
+
+Every push builds and tests the Go service, then runs the fast tier and a
+regression benchmark
+([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Both run on the
+committed fixture, so CI never touches the 462 MB TLC parquet.
+
+The benchmark measures eight configurations spanning greedy, batched,
+repositioning and charging, and gates them by category:
+
+| measure | gate | why |
+|---|---|---|
+| event counts, heap high-water, KPIs | **exact** | deterministic given a fixed seed and the fixture; any change is a real behaviour change |
+| peak memory | **+15%** | far more stable than wall clock, and it is what actually killed long runs |
+| runtime | **3x**, reported otherwise | shared runners vary 20-30% between identical runs |
+
+**Runtime is deliberately not gated tightly.** A wall-clock threshold on a noisy
+runner produces false failures until somebody disables it, and a disabled gate is
+worse than a loose one. Nothing is lost by this: the 281-million-lookup problem
+that cost 13x runtime would have been invisible to a timing gate on a shared
+runner, and obvious in the event and memory counters. The heap high-water mark
+is there for the same reason -- pre-loading two entries per request put it at
+2.8 M on an 8-day run, which no timing threshold would have caught either.
+
+```bash
+uv run python scripts/15_benchmark.py           # compare against the baseline
+uv run python scripts/15_benchmark.py --update  # re-record it, deliberately
+```
 
 ## Reproducing
 

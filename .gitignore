@@ -16,6 +16,9 @@ wheels/
 data/raw/
 data/cache/*.parquet
 data/artifacts/*.npz
+# The sweep result CSVs under data/artifacts/ ARE tracked, deliberately: they
+# are small, and they are the raw numbers behind every table in the README,
+# which makes the claims auditable without re-running anything.
 
 # Figures are regenerable, but the key ones are committed deliberately so
 # before/after is visible in git history rather than only claimed.

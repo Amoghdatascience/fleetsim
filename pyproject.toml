@@ -1,8 +1,9 @@
 [project]
 name = "fleetsim"
 version = "0.1.0"
-description = "Add your description here"
+description = "Discrete-event robotaxi fleet simulator: dispatch policy comparison on real NYC demand"
 readme = "README.md"
+license = "MIT"
 authors = [
     { name = "Andrew Shin", email = "102781852+mashimar5@users.noreply.github.com" }
 ]
