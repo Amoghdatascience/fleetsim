@@ -7,7 +7,14 @@ import pytest
 from conftest import CONTESTED_FLEET, LOOSE_FLEET
 from fleetsim.policy.batched import BatchedAssignment
 from fleetsim.policy.repositioning import BatchedWithRepositioning
+from fleetsim.sim.metrics import StreamingHistogram
 from fleetsim.world import forecast as F
+
+# Wait percentiles come from a 5-second histogram, so one run's median can only
+# move in steps of 1/12 minute, and a single seed lands it one bin either side
+# of a tie. Comparisons of one run's median are made to within one bin; the
+# 5-seed check (scripts/19_seed_intervals.py) is what tests the claim properly.
+ONE_BIN_MIN = StreamingHistogram().bin_width / 60 + 1e-9
 
 
 def test_repositioning_moves_vehicles_and_they_cost_empty_miles(peak, sim, forecasts):
@@ -87,7 +94,7 @@ def test_move_cap_keeps_the_largest_imbalances():
 def test_repositioning_costs_more_empty_miles_than_it_saves(full_day, sim, real_forecast):
     """The headline negative result. Repositioning cuts *pickup* deadhead but
     adds more repositioning mileage than it saves, so total empty miles rise:
-    about 5.5% more empty miles per 1% of wait removed."""
+    about 13.6% more empty miles per 1% of wait removed (5-seed mean)."""
     base, _ = sim(full_day, BatchedAssignment(30, 0.0), 5000)
     repo, _ = sim(full_day, BatchedWithRepositioning(real_forecast, 30, 0.0), 5000)
     assert repo["deadhead_mi_per_trip"] < base["deadhead_mi_per_trip"]
@@ -96,18 +103,22 @@ def test_repositioning_costs_more_empty_miles_than_it_saves(full_day, sim, real_
 
 
 @pytest.mark.slow
-def test_oracle_forecast_barely_beats_the_dumb_one(full_day, sim, real_forecast):
+def test_oracle_forecast_does_not_beat_the_dumb_one(full_day, sim, real_forecast):
     """The bracket that makes the negative result interpretable.
 
     A forecast with perfect knowledge of the day performs the same as a
     historical mean, so forecast quality is not what limits repositioning --
     the null result is about the geography, not the prediction. This cannot be
     concluded from the dumb run alone.
+
+    Over five seeds the oracle's median wait is 1% *worse* than the historical
+    mean's, so the assertion is one-sided: perfect foresight must not help by
+    more than one histogram bin.
     """
     orc = F.oracle(full_day.requests, full_day.world.zone_ids)
     h, _ = sim(full_day, BatchedWithRepositioning(real_forecast, 30, 0.0), 5000)
     o, _ = sim(full_day, BatchedWithRepositioning(orc, 30, 0.0), 5000)
-    assert o["wait_all_p50_min"] == pytest.approx(h["wait_all_p50_min"], abs=0.05)
+    assert o["wait_all_p50_min"] >= h["wait_all_p50_min"] - ONE_BIN_MIN
 
 
 @pytest.mark.slow
@@ -119,5 +130,5 @@ def test_forecast_horizon_does_not_matter(full_day, sim, real_forecast):
     long_, _ = sim(full_day, BatchedWithRepositioning(real_forecast, 30, 0.0,
                                                      horizon_s=3600.0), 5000)
     assert short["wait_all_p50_min"] == pytest.approx(
-        long_["wait_all_p50_min"], abs=0.05
+        long_["wait_all_p50_min"], abs=ONE_BIN_MIN
     )
