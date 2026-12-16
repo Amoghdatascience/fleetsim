@@ -21,7 +21,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from fleetsim.policy.base import Assignment, TaskKind
-from fleetsim.policy.batched import BatchedAssignment
+from fleetsim.policy.batched import INFEASIBLE_COST_S, BatchedAssignment
 
 
 class BatchedWithRepositioning(BatchedAssignment):
@@ -113,7 +113,12 @@ class BatchedWithRepositioning(BatchedAssignment):
 
         hour = int(now // 3600) % 24
         cost = world.seconds[src_zones[:, None], dst_zones[None, :], hour]
-        rows, cols = linear_sum_assignment(cost)
+        # Moves beyond the reachability cap are priced out before the solve,
+        # not dropped after it, so an unreachable pairing cannot crowd out a
+        # reachable one (see batched.pickup_cost for the same issue).
+        rows, cols = linear_sum_assignment(
+            np.where(cost > self.max_reposition_eta_s, INFEASIBLE_COST_S, cost)
+        )
 
         # Materialise: pick a specific idle vehicle from each source zone.
         by_zone: dict[int, list[int]] = {}
