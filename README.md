@@ -9,6 +9,27 @@ Python one.
 greedy nearest-vehicle dispatch, at what cost in deadhead miles -- and which
 points on that frontier survive contact with the constraints of the data?
 
+> **About this fork.** This is a fork of [mashimar5/fleetsim](https://github.com/mashimar5/fleetsim)
+> with two bug fixes, a measurement fix and multi-seed confidence intervals,
+> proposed upstream in [pull request #1](https://github.com/mashimar5/fleetsim/pull/1)
+> (branch [`fixes`](https://github.com/Amoghdatascience/fleetsim/tree/fixes)).
+> The original reproduced exactly (matching data hash, 35/35 tests) before any change.
+>
+> - **Repositioning move cap kept the wrong moves.** Moves were capped in zone-index
+>   order instead of largest imbalance first. Fixed, it orders 19% fewer moves and
+>   drives 4% fewer empty miles, and the published negative result gets stronger
+>   (13.6% vs 11.6% more empty miles per 1% of wait removed).
+> - **Unreachable riders could take vehicles reachable riders needed.** Pairs over
+>   the pickup cap were dropped after the assignment solve instead of priced out
+>   before it. Fixed in Python and in the Go `dispatchd` service; halves unserved
+>   riders in contested scenarios.
+> - **Utilisation was understated** because fleet time and revenue time were counted
+>   over different windows (about 1.1% on a full day).
+> - **Five-seed paired 95% intervals** for every headline claim; all hold. See
+>   [seed variation](#seed-variation-and-two-corrections).
+>
+> All 41 tests pass (`--slow`), Go tests pass, and the benchmark shows no regressions.
+
 ## Results
 
 Manhattan weekday, 150,187 requests, fleet 3000 (repositioning and charging at
