@@ -53,6 +53,36 @@ def test_historical_forecast_level_bias_is_cancelled(peak, sim, forecasts):
     assert a["wait_all_p50_min"] == b["wait_all_p50_min"]
 
 
+def test_move_cap_keeps_the_largest_imbalances():
+    """Regression guard: when there are more surplus vehicles than max_moves,
+    the moves kept must come from the zone with the largest surplus.
+
+    The move list used to be built in zone-index order, so the cap silently
+    kept low-index zones. Here the big surplus sits in the highest-index zone,
+    which is exactly the case that ordering got wrong.
+    """
+    import numpy as np
+    from types import SimpleNamespace
+
+    from fleetsim.sim.fleet import FleetState
+
+    Z = 4
+    world = SimpleNamespace(n_zones=Z, seconds=np.full((Z, Z, 24), 60.0))
+    demand = np.array([0.0, 1.0, 0.0, 0.0])  # all demand in zone 1
+    forecast = SimpleNamespace(name="stub", expected=lambda t, h: demand)
+
+    # zone 0: surplus 3, zone 3: surplus 10, zone 1: deficit 13
+    zones = np.array([0] * 3 + [3] * 10)
+    fleet = FleetState(len(zones), np.arange(Z), zones)
+
+    policy = BatchedWithRepositioning(forecast, 30, 0.0, max_moves=3, min_idle=1)
+    moves = policy._reposition(0.0, fleet, world, committed=set())
+
+    assert len(moves) == 3
+    assert {int(fleet.zone[m.vehicle]) for m in moves} == {3}
+    assert {m.target_zone for m in moves} == {1}
+
+
 @pytest.mark.slow
 def test_repositioning_costs_more_empty_miles_than_it_saves(full_day, sim, real_forecast):
     """The headline negative result. Repositioning cuts *pickup* deadhead but

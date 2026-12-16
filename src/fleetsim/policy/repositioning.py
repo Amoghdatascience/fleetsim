@@ -91,12 +91,17 @@ class BatchedWithRepositioning(BatchedAssignment):
         target = idle.size * demand / total
         surplus = supply - target
 
-        src_zones = np.repeat(
-            np.arange(Z), np.maximum(np.floor(surplus), 0).astype(int)
-        )
-        dst_zones = np.repeat(
-            np.arange(Z), np.maximum(np.floor(-surplus), 0).astype(int)
-        )
+        # One entry per vehicle to move, ordered largest imbalance first so the
+        # max_moves cap below keeps the zones that matter most. Ordering by zone
+        # index instead (np.repeat over arange) made the cap keep whichever
+        # zones happened to have low matrix indices, which at fleet 4000-5000
+        # applies on nearly every repositioning round.
+        src_count = np.maximum(np.floor(surplus), 0).astype(int)
+        dst_count = np.maximum(np.floor(-surplus), 0).astype(int)
+        src_order = np.argsort(-src_count, kind="stable")
+        dst_order = np.argsort(-dst_count, kind="stable")
+        src_zones = np.repeat(src_order, src_count[src_order])
+        dst_zones = np.repeat(dst_order, dst_count[dst_order])
         if src_zones.size == 0 or dst_zones.size == 0:
             return []
 
