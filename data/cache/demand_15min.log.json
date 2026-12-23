@@ -1,0 +1,14 @@
+{
+  "rows": 392352,
+  "zones": 67,
+  "buckets": 5856,
+  "days": 61,
+  "buckets_per_day": 96,
+  "date_range": [
+    "2024-04-29 00:00:00",
+    "2024-06-28 23:45:00"
+  ],
+  "total_requests": 10748665,
+  "zero_rows_pct": 6.89,
+  "seconds": 0.8
+}
