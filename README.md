@@ -9,17 +9,40 @@ Python one.
 greedy nearest-vehicle dispatch, at what cost in deadhead miles -- and which
 points on that frontier survive contact with the constraints of the data?
 
+> **About this fork.** This is a fork of [mashimar5/fleetsim](https://github.com/mashimar5/fleetsim)
+> with two bug fixes, a measurement fix and multi-seed confidence intervals,
+> proposed upstream in [pull request #1](https://github.com/mashimar5/fleetsim/pull/1)
+> (branch [`fixes`](https://github.com/Amoghdatascience/fleetsim/tree/fixes)).
+> The original reproduced exactly (matching data hash, 35/35 tests) before any change.
+>
+> - **Repositioning move cap kept the wrong moves.** Moves were capped in zone-index
+>   order instead of largest imbalance first. Fixed, it orders 19% fewer moves and
+>   drives 4% fewer empty miles, and the published negative result gets stronger
+>   (13.6% vs 11.6% more empty miles per 1% of wait removed).
+> - **Unreachable riders could take vehicles reachable riders needed.** Pairs over
+>   the pickup cap were dropped after the assignment solve instead of priced out
+>   before it. Fixed in Python and in the Go `dispatchd` service; halves unserved
+>   riders in contested scenarios.
+> - **Utilisation was understated** because fleet time and revenue time were counted
+>   over different windows (about 1.1% on a full day).
+> - **Five-seed paired 95% intervals** for every headline claim; all hold. See
+>   [seed variation](#seed-variation-and-two-corrections).
+>
+> All 41 tests pass (`--slow`), Go tests pass, and the benchmark shows no regressions.
+
 ## Results
 
-Manhattan weekday, 150,187 requests, fleet 3000. Each rung is measured against
-the one below it, on identical demand.
+Manhattan weekday, 150,187 requests, fleet 3000 (repositioning and charging at
+5000). Each rung is measured against the one below it, on identical demand, and
+every change is the mean over five paired seeds -- see
+[seed variation](#seed-variation-and-two-corrections) for intervals.
 
 | policy | against the rung below | verdict |
 |---|---|---|
 | **1.** greedy nearest-vehicle | -- | baseline; 2.4x worse than the real operator, as it should be |
-| **2.** batched min-cost assignment | wait **-5.3%**, deadhead **-8.2%**, unserved -2.6% | wins on every KPI at once |
-| **3.** repositioning | wait -8.0%, empty miles **+87%** | a bad trade, and that is the finding |
-| **4.** charging in the same solve | empty miles **-2.2%** at identical service | wins; charges 48% more often but 2.6x closer |
+| **2.** batched min-cost assignment | wait **-4.4%**, deadhead **-8.0%**, unserved -2.7% | wins on every KPI at once |
+| **3.** repositioning | wait -5.9%, empty miles **+80%** | a bad trade, and that is the finding |
+| **4.** charging in the same solve | empty miles **-3.2%** at identical service | wins; charges 48% more often but 2.6x closer |
 
 ![frontier](figures/frontier.png)
 
@@ -42,7 +65,7 @@ there is nothing left to win.
 That single fact accounts for the shape of all four results:
 
 - batched assignment gains 5-15% rather than 50%;
-- repositioning has almost nothing to correct, and pays ~11% more empty miles
+- repositioning has almost nothing to correct, and pays ~14% more empty miles
   per 1% of wait it removes;
 - a forecast with perfect knowledge of future demand performs **no better** than
   a historical mean, because prediction was never the bottleneck;
@@ -87,6 +110,59 @@ how it was measured. Six things guard against that:
 
 Where a result is negative -- repositioning, the oracle forecast, the latency
 budget -- it is reported as negative.
+
+## Seed variation, and two corrections
+
+Every table below was first measured on one seed, which sets where vehicles
+start the day. A single run's median wait moves in 5-second histogram steps, so
+one seed can land a KPI a bin either side of a tie. The headline comparisons
+were re-run on five seeds, on the same seeds for both sides, and are reported
+as paired differences with 95% t-intervals
+([`scripts/19_seed_intervals.py`](scripts/19_seed_intervals.py) runs them,
+[`scripts/20_seed_report.py`](scripts/20_seed_report.py) prints the intervals
+from the committed per-seed CSVs).
+
+| claim | one seed (as published) | five seeds, current code [95% CI] |
+|---|---|---|
+| batching vs greedy, wait p50 | -5.3% | **-4.4%** [-5.2, -3.7] |
+| batching vs greedy, deadhead | -8.2% | **-8.0%** [-8.3, -7.7] |
+| batching vs greedy, unserved | -2.6% | **-2.7%** [-3.1, -2.4] |
+| lam 0 -> 1, unserved | 9.66% -> 8.17% | **9.68% -> 8.14%** |
+| repositioning, wait p50 | -8.0% | **-5.9%** [-6.6, -5.3] |
+| repositioning, total empty miles | +87% | **+80%** [+79, +81] |
+| oracle vs historical forecast, wait p50 | identical | oracle **1.0% worse** [+0.3, +1.6] |
+| forecast horizon 5 vs 60 min, wait p50 | identical | **identical** [-1.1, +1.1] |
+| joint vs naive charging, empty miles (fleet 5000) | -2.2% | **-3.2%** [-3.6, -2.7] |
+| joint vs naive charging, unserved (fleet 4000) | 1.23% vs 0.83% | **1.25% vs 0.78%** |
+
+Every published direction holds. The magnitudes that moved, moved because of
+two fixes, both found by reading the code and pinned by regression tests:
+
+- **The repositioning move cap kept the wrong moves.** The comment said "move
+  the largest imbalances first", but the move list was built in zone-index
+  order, so the 150-move cap kept whichever zones had low matrix indices. At
+  fleet 4000-5000 the cap applies on nearly every repositioning round. Ordered
+  by imbalance, repositioning orders 19% fewer moves and drives 4% fewer empty
+  miles, but also buys less wait, so the exchange rate gets *worse*: 13.6% more
+  empty miles per 1% of wait removed, against 11.6% before. The negative result
+  is stronger, not weaker.
+- **Pairs beyond a cap were dropped after the solve instead of priced out
+  before it.** `linear_sum_assignment` matches min(rows, cols), so a rider no
+  vehicle could reach in time was still paired with one -- often a vehicle a
+  reachable rider needed -- and that vehicle then sat idle for the tick. Pricing
+  such pairs at a uniform large cost before solving fixes it, in both the Python
+  policy and `dispatchd`. On a contested fixture with lam = 1 it halves unserved
+  riders; over a full day it moves no headline number by more than 0.4%.
+
+Utilisation was also understated by about 1.1% (relative) on full days, which
+applies to the v0 table below: fleet exposure ran to the end of the simulation
+while revenue stopped counting 15 minutes earlier. Both now use the same window.
+
+The pre-correction runs are kept as
+[`seed_runs_original.csv`](data/artifacts/seed_runs_original.csv) alongside
+[`seed_runs_fixed.csv`](data/artifacts/seed_runs_fixed.csv), so every number
+above can be re-derived:
+`uv run python scripts/20_seed_report.py --tags original fixed`.
 
 ## Architecture
 
@@ -313,24 +389,34 @@ dumb forecast (historical mean by zone-hour) and against an oracle that reads
 the simulated day's realised demand.
 
 **It is a bad trade, and that is the result.** At fleet 5000, with a 20-minute
-reachability cap:
+reachability cap, mean over five paired seeds:
 
 | | no repositioning | repositioning |
 |---|---|---|
-| rider wait p50 | 7.38 min | 6.79 min (**-8.0%**) |
-| rider wait p90 | 10.62 min | 9.29 min (-12.5%) |
-| *pickup* deadhead | 0.906 mi/trip | 0.79 mi/trip |
-| **total empty miles** | **0.906 mi/trip** | **1.697 mi/trip (+87%)** |
-| moves ordered | 0 | 66,645 |
+| rider wait p50 | 7.31 min | 6.88 min (**-5.9%** [-6.6, -5.3]) |
+| rider wait p90 | 10.71 min | 9.69 min (-9.5% [-9.9, -9.1]) |
+| **total empty miles** | **0.913 mi/trip** | **1.644 mi/trip (+80%** [+79, +81]) |
+| moves ordered | 0 | 56,033 |
 
-Repositioning genuinely buys rider wait -- 8% at the median, 12.5% at p90 -- and
-nearly doubles empty mileage to do it. The exchange rate is roughly **11% more
-empty miles per 1% of wait removed**, and it gets worse the harder you push:
-raising the cap from 10 to 20 minutes moves the ratio from 5.5 to 10.9, and past
-20 minutes wait stops improving while mileage keeps climbing.
+Repositioning genuinely buys rider wait -- 6% at the median, 9.5% at p90 -- and
+nearly doubles empty mileage to do it. The exchange rate is roughly **13.6% more
+empty miles per 1% of wait removed**. (Before the move-cap fix described under
+[seed variation](#seed-variation-and-two-corrections) it was 11.6%: the corrected
+policy moves fewer cars but buys less wait per mile.)
 
-Holds across fleet sizes: -7.6% wait / +62% miles at 4000, -8.0% / +87% at 5000,
--5.6% / +84% at 6000.
+Single seed, the cap and fleet sweeps:
+
+| reachability cap | wait p50 | empty miles | empty-miles % per wait % |
+|---|---|---|---|
+| 10 min | -1.1% | +1.4% | 1.3 |
+| 20 min | -6.8% | +80% | 11.8 |
+| 30 min | -7.9% | +127% | 16.1 |
+| 60 min | -9.0% | +127% | 14.1 |
+
+Pushing harder buys a little more wait at a steeply rising price in miles.
+Across fleet sizes (20-minute cap): -7.7% wait / +65% miles at 4000, -6.8% / +80%
+at 5000, -4.6% / +81% at 6000. One seed's median moves in 1/12-minute steps, so
+differences of one step in these sweeps are noise.
 
 ![repositioning](figures/policy3_repositioning.png)
 
@@ -351,8 +437,9 @@ quantity has to clear it at peak, not on average.
 ### The oracle is strictly worse than the dumb forecast
 
 With the cap corrected, a forecast that reads the day's realised demand achieves
-**identical** wait to the historical mean (6.79 min at every fleet size) while
-ordering 20-30% more moves and burning 20-30% more empty miles.
+**no better** wait than the historical mean -- over five seeds it is 1.0%
+*worse* [+0.3, +1.6] -- while ordering 16% more moves and burning 17% more
+empty miles.
 
 That is a sharper result than "the oracle does not help". Perfect knowledge of
 where demand will be does not reduce wait at all here -- it simply drives the
@@ -366,6 +453,196 @@ vehicles are reassigned within a tick of freeing up, so there is no misplaced
 idle capacity to correct and repositioning is inert. Evaluating it there
 measures the regime, not the policy -- the same trap as lambda in an
 oversupplied fleet.
+
+## Policy 3, revisited: does a better forecast help repositioning?
+
+Policy 3 deliberately keeps the forecast dumb, so that any gain belongs to the
+optimiser. This section asks the question that design sets aside: holding the
+optimiser fixed, **does forecast quality change what repositioning achieves?**
+`BatchedWithRepositioning` is not modified. Each demand source is a forecast
+object beside [`world/forecast.py`](src/fleetsim/world/forecast.py), in
+[`world/learned_forecast.py`](src/fleetsim/world/learned_forecast.py), and
+`historical_average` remains the default. A slow test checks that its June 24
+run reproduces the committed five-seed artifact exactly.
+
+**Short answer: a little, and mostly in empty miles rather than wait.** The
+learned forecast is 27% more accurate than the historical average at the
+15-minute buckets it forecasts. Fed into repositioning, it cuts mean rider wait
+by 0.6-0.7% and empty miles by 2.5-3.4% at fleet 5000. At fleet 4000 it changes
+wait by nothing measurable and cuts empty miles by 3.4-4.2%. The oracle still
+buys no wait at all and costs 15-19% more empty miles.
+
+### The forecaster
+
+Code is in [`forecasting/`](forecasting/), adapted from
+[taxi-demand-forecasting](https://github.com/Amoghdatascience/taxi-demand-forecasting).
+It is one global LightGBM over the 67 zones, with zone as a categorical
+feature: a Poisson objective for the point forecast (`p50`, which is an
+expected count rather than a median), quantile models at 0.1/0.9, and
+**per-volume-tier (Mondrian) conformal calibration** of the 80% interval.
+
+- **Demand is counted the way the simulator counts it**: by `request_datetime`,
+  Manhattan-to-Manhattan, with `prepare.py`'s validity filters reproduced in
+  DuckDB. On all 19 days the slice covers, the counts match the slice **exactly**
+  (0 differing zone-buckets out of 3,320,853 requests; a test pins this). Weekends
+  and holidays are kept so lag features see a continuous series. Memorial Day
+  and Juneteenth are flagged as holidays.
+- **15-minute buckets, every lag at least 30 minutes old.** At each 15-minute
+  boundary s, forecasts are needed for the current bucket and the next one,
+  using only data before s. With every lag at least 2 buckets back, one model
+  serves both. A bucket's forecast depends only on data through two buckets
+  earlier, so it is the same number whether issued at the start of that bucket
+  or one bucket before. Repositioning asks for [t, t+15 min) every 2 minutes.
+  The answer combines the two overlapping buckets in proportion to their
+  overlap. The p90 mode combines per-bucket p90s the same way, which is a
+  conservative approximation: a sum of p90s is at least the p90 of the sum.
+  Because repositioning normalises demand to shares, p90 changes *where* idle
+  cars go, not *how many* move.
+- **Eight weeks of history** (Apr 29 - Jun 23 2024, so two more monthly files
+  than the brief's one: this is the "specific reason"). For Step 3: weeks 1-6
+  train, week 7 is early stopping and calibration, week 8 is test. For the
+  simulation, the model is **retrained before each simulated day on everything
+  before it**. Conformal corrections come from a model fitted a week earlier and
+  scored on the last 7 days. Realised coverage on the simulated days is
+  measured below, not assumed.
+
+Test week (Jun 17-21 weekdays), MAE per zone per 15-minute bucket
+([`forecast_metrics.json`](forecasting/results/forecast_metrics.json)):
+
+| | all weekdays | excl. Jun 19 | Jun 19 only |
+|---|---|---|---|
+| **LightGBM p50** | **4.51** | **4.39** | **4.99** |
+| mean of same bucket, last 4 weeks | 5.61 | 4.98 | 8.14 |
+| historical average, refit on the 14 weekdays before the test week | 6.30 | 6.05 | 7.31 |
+| historical average as shipped (*in-sample*: its days include Jun 17-21) | 6.11 | 5.86 | 7.11 |
+| same bucket last week | 6.59 | 6.03 | 8.84 |
+
+The shipped historical average is fitted on June 3-21 weekdays minus June 19.
+Those days overlap the Step 3 test week, so its row there is optimistic. They
+do **not** overlap the simulated days (June 24-28), so the simulation comparison is
+clean. On the simulated days the gap holds: **4.47 vs 6.11** mean bucket MAE
+across the five days, with the 4-week mean at 5.61 and last week at 6.95
+([`simday_forecast_metrics.json`](forecasting/results/simday_forecast_metrics.json)).
+
+**Calibration by tier.** One global conformal correction leaves busy zones
+under-covered and quiet zones over-covered, while the average looks fine.
+Per-tier correction closes most of that gap. 80% interval coverage, test-week
+weekdays:
+
+| | overall | quiet | medium | busy |
+|---|---|---|---|---|
+| raw quantile models | 76.6% | 76.0% | 77.7% | 76.2% |
+| one global correction | 79.2% | 82.0% | 78.4% | 77.0% |
+| **per-tier correction** | **79.2%** | **79.0%** | **79.9%** | **78.8%** |
+
+On the five simulated days, after retraining, coverage was 80.1-83.6% overall
+and 78.6-84.7% in the busy tier: slightly conservative, not too narrow.
+
+**What repositioning actually reads is shape, not level.** Targets are
+proportional shares of the idle fleet, so the error that can move a car is how
+much of the demand share lands in the wrong zones. At the exact windows
+repositioning queries (every 2 minutes, 15 minutes ahead, pooled over the
+simulated days), that error is **9.5%** for LightGBM p50 against **10.9%** for
+the historical average. A 27% gain in MAE becomes a 13% gain in the quantity
+the optimiser uses, because most of the historical average's error is in level
+and normalising to shares cancels it.
+
+### Repositioning results
+
+Modes, all on `BatchedAssignment(30 s, lambda 0)` with the policy-3 defaults
+(20-minute reachability cap). The days are **Mon Jun 24 - Fri Jun 28**, using
+fleetsim's five seeds, paired by (day, seed). Pooled intervals are paired
+t-intervals over 25 pairs, which treats days as independent
+([`repositioning_results.csv`](forecasting/results/repositioning_results.csv),
+one row per run in
+[`repositioning_runs.csv`](forecasting/results/repositioning_runs.csv)).
+
+Change against the default (`historical_average`), pooled, fleet 5000:
+
+| mode | mean wait | wait p90 | empty miles per trip | moves ordered |
+|---|---|---|---|---|
+| LightGBM p50 | **-0.60%** [-0.83, -0.36] | -1.21% [-1.71, -0.70] | **-2.5%** [-3.2, -1.9] | +7.1% |
+| LightGBM p90 | **-0.72%** [-0.93, -0.51] | -1.35% [-1.80, -0.90] | **-3.4%** [-4.0, -2.9] | +7.6% |
+| oracle | +0.11% [-0.17, +0.40] | -0.10% [-0.70, +0.49] | **+14.6%** [+13.3, +15.9] | +16.7% |
+
+Fleet 4000:
+
+| mode | mean wait | unserved | empty miles per trip |
+|---|---|---|---|
+| LightGBM p50 | -0.02% [-0.11, +0.07] | -0.37% (rel.), n.s. | **-3.4%** [-3.7, -3.1] |
+| LightGBM p90 | -0.07% [-0.16, +0.01] | -0.38% (rel.), n.s. | **-4.2%** [-4.5, -3.9] |
+| oracle | +0.08% [-0.00, +0.16] | n.s. | **+18.7%** [+17.4, +20.1] |
+
+For scale, repositioning itself (historical average vs none) is worth -7.1%
+mean wait for +71% empty miles at fleet 5000. The learned forecast refines that
+trade at the margin and does not change its character. At fleet 5000 nothing
+is unserved in any mode, so the unserved metric only separates modes at 4000,
+and there it does not.
+
+Per day at fleet 5000, the mean-wait change for p50 is negative on all five
+days but its interval excludes zero on only two (Jun 24 and 28). For p90 it
+excludes zero on three (Jun 24, 26, 28). The empty-miles reduction excludes
+zero on every day except p50 on Jun 28. The pooled wait effect is real but small.
+The empty-miles effect is the robust one.
+
+**The "share of the oracle's gain" is not reported, because it is undefined
+here.** The oracle does not beat the historical average on wait at either fleet
+size (both intervals include zero), so dividing by its gain would produce a
+number whose sign means nothing. `oracle_share.csv` records that this check
+failed.
+
+![forecast-driven repositioning](figures/forecast_repositioning.png)
+
+### What this says
+
+- **The bottleneck is still not prediction.** That conclusion from the oracle
+  run above survives a forecast that is genuinely good. A 27% more accurate
+  forecast moves wait by under 1%.
+- **The value of a better forecast here is fewer wasted moves, not faster pickups.**
+  The learned forecast orders slightly more moves (+7%) but shorter ones
+  (1.91 mi per move vs 2.14 at fleet 5000), so total empty mileage falls. The oracle orders 17% more moves, longer ones (2.40 mi), and burns
+  15% more miles. One plausible reading, *not tested here*: realised demand over a
+  15-minute window carries Poisson noise, and proportional targets chase that
+  noise. A smooth forecast is a better target than the truth itself.
+- **The p90 mode helps slightly more than p50**, consistently on empty miles.
+  Shifting idle cars toward zones whose demand is uncertain, rather than
+  merely high, is a cheap improvement. The difference between p50 and p90 is
+  smaller than either's difference from the historical average.
+
+### Caveats
+
+- **Window definition differs between old and new sources.** `historical_average`
+  and `oracle` are read through `forecast.BinnedForecast`, whose `expected()`
+  rounds the window out to whole 5-minute bins. With 2-minute ticks, four ticks
+  in five therefore read 20 minutes of demand, not 15. That is why the oracle's
+  shape error at the queried windows is 3.4% rather than 0. It is pre-existing
+  and left unchanged so the default stays byte-identical. The learned sources
+  use the exact 15-minute overlap. Repositioning's horizon is known to be
+  insensitive (5 vs 60 minutes: identical wait, table above), so this is
+  unlikely to explain the result. It is a confound nonetheless.
+- Week 7 serves as both early-stopping and conformal-calibration data in Step 3.
+  The per-day refit reuses corrections estimated on a model one week older.
+  Realised coverage on the simulated days (80-84%) is the check on both.
+- Five weekdays from one month and one borough. Pooled intervals treat the 25
+  (day, seed) pairs as independent.
+
+### Reproducing
+
+```bash
+uv sync --extra forecast                       # adds lightgbm, duckdb (pinned)
+uv run python -m forecasting.download          # Apr-Jun 2024 HVFHV, ~1.5 GB, git-ignored
+uv run python scripts/01_prepare_data.py       # fleetsim's slice (hash-checked)
+uv run python scripts/02_build_matrix.py
+uv run python -m forecasting.counts            # 15-min demand table, <1 s
+uv run python -m forecasting.evaluate          # Step 3, ~35 s
+uv run python -m forecasting.export            # per-day retrain + forecasts.csv, ~4 min
+uv run python -m forecasting.run_experiment    # 250 runs, ~11 min
+```
+
+Measured on an Apple-silicon laptop: one full simulated day takes **2.9 s** at
+fleet 5000 and 2.0-2.4 s at 4000, whatever the mode
+([`runtime.json`](forecasting/results/runtime.json)). The 250-run experiment
+took 646 s.
 
 ## Policy 4: charging
 
@@ -595,8 +872,8 @@ numbers in this README.
 
 | | tests | time | input | needs raw data |
 |---|---|---|---|---|
-| **fast** (default) | 27 | 9 s | committed fixture, 20k requests | no |
-| **slow** (`--slow`) | 35 | 66 s | full simulated days | yes |
+| **fast** (default) | 33 | 10 s | committed fixture, 20k requests | no |
+| **slow** (`--slow`) | 41 | 67 s | full simulated days | yes |
 
 The fast tier runs against a **committed 348 KB fixture** -- 20,000 requests over
 the morning peak, stored as two `.npz` files -- so it needs no raw data and runs
@@ -669,13 +946,16 @@ uv run python scripts/06_frontier.py        # 6 windows x 6 lambdas, 37 runs
 uv run python scripts/07_frontier_figure.py # the headline frontier
 uv run python scripts/08_fleet_robustness.py # frontier vs fleet size, 36 runs
 uv run python scripts/09_policy3.py         # repositioning, dumb vs oracle
+uv run python -m forecasting.run_experiment # learned forecast vs default (see Policy 3, revisited)
 uv run python scripts/13_policy4.py         # charging, naive vs joint solve
 uv run python scripts/10_profile.py --policy greedy --tag after
 uv run python scripts/11_memory.py --tag after   # peak RSS vs fleet x days
 uv run python scripts/12_perf_figure.py     # before/after chart
-uv run pytest -q                            # fast tier, 22 tests, ~8s, no raw data
-uv run pytest -q --slow                     # all 30, ~65s, needs the slice
+uv run pytest -q                            # fast tier, 33 tests, ~10s, no raw data
+uv run pytest -q --slow                     # all 41, ~67s, needs the slice
 uv run python scripts/15_benchmark.py       # regression gate, ~10s
+uv run python scripts/19_seed_intervals.py --tag fixed  # 5 seeds per headline claim
+uv run python scripts/20_seed_report.py     # paired 95% intervals from those runs
 uv run python scripts/14_make_ci_fixture.py # rebuild the committed fixture
 uv run python scripts/18_build_eda.py       # regenerate the EDA notebook
 uv run jupyter nbconvert --to notebook --execute --inplace notebooks/eda.ipynb
@@ -697,10 +977,12 @@ src/fleetsim/
   policy/batched.py      policy 2: batched min-cost assignment
   policy/repositioning.py policy 3: min-cost flow toward forecast demand
   world/forecast.py      dumb historical mean, and the oracle bound
+  world/learned_forecast.py LightGBM 15-min forecasts as forecast objects
   world/charging.py      charger siting by greedy k-median
   policy/charging.py     policy 4: naive threshold, and the joint solve
   policy/remote.py       policy 2, decided by the Go service over RPC
   fixture.py             the committed CI input
+forecasting/             learned demand forecaster (counts, features, model, experiment)
 dispatchd/               the online dispatcher (Go)
   assign.go              Jonker-Volgenant, tested against brute force
   matrix.go              the shared travel-time binary format

@@ -1,0 +1,38 @@
+{
+  "total_seconds": 646.3,
+  "runs": 250,
+  "one_simulated_day_s_mean_by_fleet_mode": {
+    "4000/forecast_p50": 2.04,
+    "4000/forecast_p90": 2.36,
+    "4000/historical_average": 2.03,
+    "4000/no_repositioning": 2.1,
+    "4000/oracle": 2.33,
+    "5000/forecast_p50": 2.89,
+    "5000/forecast_p90": 2.89,
+    "5000/historical_average": 2.93,
+    "5000/no_repositioning": 3.1,
+    "5000/oracle": 2.9
+  },
+  "per_day": {
+    "2024-06-24": {
+      "requests": 150187,
+      "scenario_load_s": 0.6
+    },
+    "2024-06-25": {
+      "requests": 166437,
+      "scenario_load_s": 0.8
+    },
+    "2024-06-26": {
+      "requests": 177872,
+      "scenario_load_s": 0.8
+    },
+    "2024-06-27": {
+      "requests": 171105,
+      "scenario_load_s": 0.7
+    },
+    "2024-06-28": {
+      "requests": 168962,
+      "scenario_load_s": 0.8
+    }
+  }
+}

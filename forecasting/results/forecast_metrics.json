@@ -1,0 +1,313 @@
+{
+  "split": {
+    "train_targets": [
+      "2024-05-06 00:00:00",
+      "2024-06-09 23:45:00"
+    ],
+    "calibration": [
+      "2024-06-10 00:00:00",
+      "2024-06-16 23:45:00"
+    ],
+    "test": [
+      "2024-06-17 00:00:00",
+      "2024-06-23 23:45:00"
+    ]
+  },
+  "holidays_in_feature": [
+    "2024-05-27",
+    "2024-06-19"
+  ],
+  "rounds": {
+    "point": 1319,
+    "q10": 700,
+    "q90": 305
+  },
+  "tiers": {
+    "quiet": [
+      4,
+      12,
+      24,
+      43,
+      45,
+      88,
+      105,
+      116,
+      120,
+      125,
+      127,
+      128,
+      151,
+      152,
+      153,
+      194,
+      202,
+      209,
+      224,
+      232,
+      243,
+      261,
+      262
+    ],
+    "medium": [
+      13,
+      41,
+      50,
+      74,
+      75,
+      87,
+      90,
+      100,
+      113,
+      114,
+      137,
+      140,
+      141,
+      143,
+      166,
+      186,
+      211,
+      229,
+      233,
+      238,
+      244,
+      263
+    ],
+    "busy": [
+      42,
+      48,
+      68,
+      79,
+      107,
+      142,
+      144,
+      148,
+      158,
+      161,
+      162,
+      163,
+      164,
+      170,
+      230,
+      231,
+      234,
+      236,
+      237,
+      239,
+      246,
+      249
+    ]
+  },
+  "historical_average": {
+    "shipped_days": [
+      "2024-06-03",
+      "2024-06-04",
+      "2024-06-05",
+      "2024-06-06",
+      "2024-06-07",
+      "2024-06-10",
+      "2024-06-11",
+      "2024-06-12",
+      "2024-06-13",
+      "2024-06-14",
+      "2024-06-17",
+      "2024-06-18",
+      "2024-06-20",
+      "2024-06-21"
+    ],
+    "shipped_note": "fleetsim's existing forecast. Its days overlap test week (Jun 17, 18, 20, 21), so on the test week it is in-sample and its score is optimistic. It does NOT overlap the simulated days (Jun 24-28).",
+    "refit_days": [
+      "2024-05-28",
+      "2024-05-29",
+      "2024-05-30",
+      "2024-05-31",
+      "2024-06-03",
+      "2024-06-04",
+      "2024-06-05",
+      "2024-06-06",
+      "2024-06-07",
+      "2024-06-10",
+      "2024-06-11",
+      "2024-06-12",
+      "2024-06-13",
+      "2024-06-14"
+    ],
+    "refit_note": "Same rule (non-holiday weekdays, hourly mean), fitted on the 14 weekdays before the test week. Fair comparison."
+  },
+  "bucket_mae_15min": {
+    "weekdays (Jun 17-21)": {
+      "rows": 32160,
+      "lgbm_p50": 4.509714890187158,
+      "same_bucket_last_week": 6.5900497512437815,
+      "mean_same_bucket_4w": 5.610688743781094,
+      "historical_average_shipped_IN_SAMPLE": 6.106530961265103,
+      "historical_average_refit": 6.301032782515992
+    },
+    "weekdays excl. Jun 19": {
+      "rows": 25728,
+      "lgbm_p50": 4.389963693764846,
+      "same_bucket_last_week": 6.026741293532338,
+      "mean_same_bucket_4w": 4.977582789179104,
+      "historical_average_shipped_IN_SAMPLE": 5.855302172174841,
+      "historical_average_refit": 6.049540245202558
+    },
+    "Jun 19 only": {
+      "rows": 6432,
+      "lgbm_p50": 4.988719675876406,
+      "same_bucket_last_week": 8.843283582089553,
+      "mean_same_bucket_4w": 8.143112562189055,
+      "historical_average_shipped_IN_SAMPLE": 7.111446117626155,
+      "historical_average_refit": 7.3070029317697225
+    },
+    "all 7 days": {
+      "rows": 45024,
+      "lgbm_p50": 4.782947884509831,
+      "same_bucket_last_week": 7.038135216773276,
+      "mean_same_bucket_4w": 5.95398565209666
+    }
+  },
+  "bucket_mae_by_tier_weekdays": {
+    "quiet": {
+      "lgbm_p50": 2.3403973665962945,
+      "historical_average_refit": 2.774611801242236
+    },
+    "medium": {
+      "lgbm_p50": 4.762653498221487,
+      "historical_average_refit": 6.46629126082251
+    },
+    "busy": {
+      "lgbm_p50": 6.524699147725096,
+      "historical_average_refit": 9.822487148268399
+    }
+  },
+  "coverage_80": {
+    "weekdays (Jun 17-21)": {
+      "raw_quantile": {
+        "overall": 0.7659203980099503,
+        "quiet": 0.7596014492753623,
+        "medium": 0.7767992424242425,
+        "busy": 0.7616477272727272
+      },
+      "global_cqr": {
+        "overall": 0.7915733830845771,
+        "quiet": 0.8198369565217392,
+        "medium": 0.7837121212121212,
+        "busy": 0.7698863636363636
+      },
+      "mondrian_cqr": {
+        "overall": 0.7923196517412935,
+        "quiet": 0.7900362318840579,
+        "medium": 0.7994318181818182,
+        "busy": 0.787594696969697
+      }
+    },
+    "weekdays excl. Jun 19": {
+      "raw_quantile": {
+        "overall": 0.7672574626865671,
+        "quiet": 0.7658514492753623,
+        "medium": 0.779000946969697,
+        "busy": 0.7569839015151515
+      },
+      "global_cqr": {
+        "overall": 0.7920164800995025,
+        "quiet": 0.8234827898550725,
+        "medium": 0.7857481060606061,
+        "busy": 0.7653882575757576
+      },
+      "mondrian_cqr": {
+        "overall": 0.7925606343283582,
+        "quiet": 0.7924592391304348,
+        "medium": 0.8011363636363636,
+        "busy": 0.7840909090909091
+      }
+    },
+    "Jun 19 only": {
+      "raw_quantile": {
+        "overall": 0.7605721393034826,
+        "quiet": 0.7346014492753623,
+        "medium": 0.7679924242424242,
+        "busy": 0.7803030303030303
+      },
+      "global_cqr": {
+        "overall": 0.7898009950248757,
+        "quiet": 0.8052536231884058,
+        "medium": 0.7755681818181818,
+        "busy": 0.7878787878787878
+      },
+      "mondrian_cqr": {
+        "overall": 0.7913557213930348,
+        "quiet": 0.7803442028985508,
+        "medium": 0.7926136363636364,
+        "busy": 0.8016098484848485
+      }
+    },
+    "all 7 days": {
+      "raw_quantile": {
+        "overall": 0.7533537668798863,
+        "quiet": 0.7521350931677019,
+        "medium": 0.7650838744588745,
+        "busy": 0.7428977272727273
+      },
+      "global_cqr": {
+        "overall": 0.7785625444207533,
+        "quiet": 0.8104943064182195,
+        "medium": 0.7721185064935064,
+        "busy": 0.7516233766233766
+      },
+      "mondrian_cqr": {
+        "overall": 0.7788957000710732,
+        "quiet": 0.780861801242236,
+        "medium": 0.787405303030303,
+        "busy": 0.7683306277056277
+      }
+    }
+  },
+  "q_hat": {
+    "global": 0.007901710873728523,
+    "mondrian": {
+      "quiet": 7.147224591134354e-06,
+      "medium": 0.024408297202318803,
+      "busy": 0.026950968506379156
+    }
+  },
+  "mean_interval_width_weekdays": {
+    "global_cqr": {
+      "overall": 13.791111782358518,
+      "quiet": 7.396905268972406,
+      "medium": 14.737888687646763,
+      "busy": 19.529187141064853
+    },
+    "mondrian_cqr": {
+      "overall": 14.16862971046909,
+      "quiet": 7.271604842005839,
+      "medium": 15.248863724370251,
+      "busy": 20.298921695415878
+    }
+  },
+  "repositioning_windows_test_weekdays_excl_jun19": {
+    "lgbm_p50": {
+      "mae": 4.394769569581946,
+      "rmse": 6.449625050257488,
+      "share_misallocated": 0.08046732578363164,
+      "shape_misallocated": 0.09711137680428586
+    },
+    "historical_average_shipped_IN_SAMPLE": {
+      "mae": 10.117497640432017,
+      "rmse": 15.073182096119755,
+      "share_misallocated": 0.18524929825278907,
+      "shape_misallocated": 0.10726731603081047
+    },
+    "historical_average_refit": {
+      "mae": 10.074491197016382,
+      "rmse": 15.251138349117472,
+      "share_misallocated": 0.18446185913036645,
+      "shape_misallocated": 0.10981293522567621
+    },
+    "same_bucket_last_week": {
+      "mae": 5.640230399976691,
+      "rmse": 8.576498857969769,
+      "share_misallocated": 0.10327145710459636,
+      "shape_misallocated": 0.1215141874608666
+    }
+  },
+  "seconds": 35.0
+}
